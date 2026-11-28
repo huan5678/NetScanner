@@ -51,12 +51,51 @@ for opt in "${@:2}"; do
       ;;
     --dmg)
       DMG="build/NetScanner-v$VERSION-$LABEL.dmg"
+      VOL="NetScanner $VERSION"
+      # 背景圖（1x＋2x 合成 Retina TIFF），由 scripts/dmg-background.swift 產生；版面與下面的圖示位置一致
+      BG=build/dmg/background.tiff
+      if [ ! -f "$BG" ] || [ scripts/dmg-background.swift -nt "$BG" ]; then
+        mkdir -p build/dmg
+        swift scripts/dmg-background.swift build/dmg/bg.png 1
+        swift scripts/dmg-background.swift build/dmg/bg@2x.png 2
+        tiffutil -cathidpicheck build/dmg/bg.png build/dmg/bg@2x.png -out "$BG" >/dev/null
+      fi
       STAGE=$(mktemp -d)
       ditto "$APP" "$STAGE/NetScanner.app"
       ln -s /Applications "$STAGE/Applications"   # 打開 DMG 後把 App 拖到這個捷徑就是安裝
-      rm -f "$DMG"
-      hdiutil create -quiet -volname "NetScanner $VERSION" -srcfolder "$STAGE" -fs HFS+ -format UDZO -ov "$DMG"
+      mkdir "$STAGE/.background" && cp "$BG" "$STAGE/.background/background.tiff"
+      # 先做可寫入的映像，掛載後請 Finder 排好版面（寫進 .DS_Store），再壓縮成唯讀 DMG
+      RW=build/dmg/rw.dmg
+      rm -f "$RW" "$DMG"
+      [ -d "/Volumes/$VOL" ] && hdiutil detach -quiet "/Volumes/$VOL" || true
+      hdiutil create -quiet -volname "$VOL" -srcfolder "$STAGE" -fs HFS+ -format UDRW -ov "$RW"
       rm -rf "$STAGE"
+      DEV=$(hdiutil attach -readwrite -noverify -noautoopen "$RW" | awk '/Apple_HFS/ {print $1}')
+      osascript <<OSA
+tell application "Finder"
+  tell disk "$VOL"
+    open
+    set current view of container window to icon view
+    set toolbar visible of container window to false
+    set statusbar visible of container window to false
+    set the bounds of container window to {200, 120, 800, 528}
+    set opts to the icon view options of container window
+    set arrangement of opts to not arranged
+    set icon size of opts to 96
+    set text size of opts to 13
+    set background picture of opts to file ".background:background.tiff"
+    set position of item "NetScanner.app" of container window to {150, 170}
+    set position of item "Applications" of container window to {450, 170}
+    update without registering applications
+    delay 1
+    close
+  end tell
+end tell
+OSA
+      sync
+      hdiutil detach -quiet "$DEV"
+      hdiutil convert -quiet "$RW" -format UDZO -o "$DMG"
+      rm -f "$RW"
       echo "磁碟映像：$DMG"
       ;;
     *) echo "不認得的選項：$opt" >&2; exit 1 ;;

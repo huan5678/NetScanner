@@ -301,4 +301,11 @@
 "下一頁" = "Next Page";
 "最後一頁" = "Last";
 "%lld / %lld 頁" = "Page %lld of %lld";
-\n\n/* MAC hints */\n"這個網段經過路由器或 VPN，拿不到 MAC 和製造商" = "This range is behind a router or VPN, so MAC addresses and vendors aren't available";\n"讀不到 MAC 位址與製造商" = "Can't read MAC addresses or vendors";\n"NetScanner 可能沒有「區域網路」權限。請到「系統設定 › 隱私權與安全性 › 區域網路」打開 NetScanner，再重新掃描。每次重新編譯安裝新版本後，可能需要重新打開一次。" = "NetScanner may not have Local Network access. Turn on NetScanner in System Settings › Privacy & Security › Local Network, then scan again. After installing a new build you may need to turn it on again.";\n"打開區域網路設定" = "Open Local Network Settings";\n"重新掃描" = "Scan Again";\n
+
+
+/* MAC hints */
+"這個網段經過路由器或 VPN，拿不到 MAC 和製造商" = "This range is behind a router or VPN, so MAC addresses and vendors aren't available";
+"讀不到 MAC 位址與製造商" = "Can't read MAC addresses or vendors";
+"NetScanner 可能沒有「區域網路」權限。請到「系統設定 › 隱私權與安全性 › 區域網路」打開 NetScanner，再重新掃描。每次重新編譯安裝新版本後，可能需要重新打開一次。" = "NetScanner may not have Local Network access. Turn on NetScanner in System Settings › Privacy & Security › Local Network, then scan again. After installing a new build you may need to turn it on again.";
+"打開區域網路設定" = "Open Local Network Settings";
+"重新掃描" = "Scan Again";

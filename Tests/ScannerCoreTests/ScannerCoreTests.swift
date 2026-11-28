@@ -92,10 +92,17 @@ import Testing
     }
     let en = try keys("en")
     #expect(!en.isEmpty)
-    for lang in ["zh-Hans", "ja", "ko"] {
+    for lang in ["en", "zh-Hans", "ja", "ko"] {
         let other = try keys(lang)
         #expect(en.symmetricDifference(other).isEmpty, "\(lang) 缺翻譯：\(en.symmetricDifference(other))")
+        // 檔案裡寫的每一條都要真的被讀進去：條目擠到註解或同一行裡時，四個檔案會一起少，上面的比對抓不到
+        let text = try String(contentsOf: root.appendingPathComponent("\(lang).lproj/Localizable.strings"), encoding: .utf8)
+        let written = text.split(separator: "\n").filter { $0.hasPrefix("\"") && $0.contains("\" = \"") }.count
+        #expect(other.count == written, "\(lang)：檔案寫了 \(written) 條，實際讀到 \(other.count) 條")
+        #expect(!text.contains("*/\\n"), "\(lang)：有字面的 \\n，換行沒寫對")
     }
+    // 最近加的提示文字要有翻譯
+    #expect(en.contains("這個網段經過路由器或 VPN，拿不到 MAC 和製造商"))
 }
 
 @Test func terminatesOnlyThatProcess() throws {
