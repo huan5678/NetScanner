@@ -147,4 +147,5 @@ Sources/ScannerCore/     掃描核心（無 UI，可單元測試）
 Sources/NetScanner/      SwiftUI App
 Resources/*.lproj        翻譯檔
 Icon/icon-1024.png       App 圖示原圖
+docs/spec/               功能規格（SNMP Walk、Modbus TCP）
 ```
