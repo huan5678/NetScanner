@@ -12,8 +12,10 @@
 - **找出在線主機**：ICMP ping（不需 root）＋ 常用 port 的 TCP 探測；有回 ARP 的主機即使擋 ping 也會列出。
 - **主機資訊**：名稱（DNS／mDNS 反查）、MAC 位址、製造商（IEEE OUI 對照表），隨機（私有）MAC 會特別標示。
 - **TCP port 掃描**：預設約 50 個常用 port，也可自訂（例如 `1-1024,3389`）；會抓服務 banner（例如 `SSH-2.0-OpenSSH`、HTTP 的 `Server:`）。
-- **SNMP Walk**：對主機按右鍵（或選單「工具」）開啟。支援 v1、v2c、v3；v3 驗證可選 MD5、SHA-1、SHA-256、SHA-512，加密可選 DES、AES-128。可從任意 OID 開始走訪，顯示名稱（常用 MIB-II）、型別與值，可過濾、匯出 CSV；每台主機的 community／v3 帳密存在 macOS 鑰匙圈（Keychain）。
-- **Modbus TCP**：掃描時對 502 port 讀取裝置識別（廠商、型號、版本）。對主機按右鍵開啟 Modbus 工具：讀取 coils／discrete inputs／holding／input registers（UInt16、Int16、Hex、UInt32、Int32、Float32，32 位元可切換 word 順序）、寫入 coil 與 holding register（需先勾選確認，再經對話框確認，寫完自動讀回）、依你輸入的範圍掃描 unit ID、裝置識別。
+- **單一視窗**：左側是主機清單，點一台進主機頁，用 Port｜SNMP｜Modbus 分段切換三個工具（⌘1–3），每個工具各自執行（⌘↩）；右側設定欄只放目前工具的參數（⌥⌘I 開關）。
+- **SNMP Walk**：支援 v1、v2c、v3；v3 驗證可選 MD5、SHA-1、SHA-256、SHA-512，加密可選 DES、AES-128。可從任意 OID 開始走訪，結果分頁顯示（每頁 50～500 筆）、可過濾、匯出 CSV；每台主機的 community／v3 帳密存在 macOS 鑰匙圈（Keychain）。
+- **匯入 MIB 檔**：在 SNMP 設定欄匯入設備廠商的 .mib，結果會改用 MIB 的名稱、列舉值（例如 up (1)）與說明。
+- **Modbus TCP**：掃描時對 502 port 讀取裝置識別（廠商、型號、版本）。在主機頁切到 Modbus：讀取 coils／discrete inputs／holding／input registers（UInt16、Int16、Hex、UInt32、Int32、Float32，32 位元可切換 word 順序）、寫入 coil 與 holding register（需先勾選確認，再經對話框確認，寫完自動讀回）、依你輸入的範圍掃描 unit ID、裝置識別。
 - **UDP port 掃描**：對 DNS（53）、NTP（123）、NetBIOS（137）、SNMP（161）、SSDP（1900）、mDNS（5353）送出各協定的查詢封包，有回應才列為開放。SNMP 會顯示裝置描述（sysDescr，community `public`）、SSDP 顯示 `Server:`，NetBIOS 回傳的 Windows 電腦名稱在查不到 DNS 名稱時會當作主機名稱。
 - **我的最愛**：主機加星號後會記住；以 MAC 位址辨識，DHCP 換了 IP 也對得上（沒有 MAC 時才用 IP）。
 - **本機連線**：用 `lsof` 列出本機哪些 port 在監聽、哪些連線正在使用；可選取一列結束佔用該 port 的程式。
@@ -46,7 +48,7 @@ open build/NetScanner.app
 ### `build-app.sh`
 
 ```bash
-./build-app.sh [universal|arm64|x86_64] [--zip]
+./build-app.sh [universal|arm64|x86_64] [--zip] [--dmg]
 ```
 
 | 參數 | 說明 |
@@ -55,6 +57,7 @@ open build/NetScanner.app
 | `arm64` | 只給 Apple Silicon（M 系列）Mac |
 | `x86_64` | 只給 Intel Mac |
 | `--zip` | 另外壓成 zip，版本取自 `Info.plist`：`NetScanner-v<版本>-AppleSilicon-M-arm64.zip`、`NetScanner-v<版本>-Intel-x86_64.zip`（universal 為 `-Universal.zip`） |
+| `--dmg` | 另外做成 DMG（檔名規則同 zip，副檔名 `.dmg`）：裡面是 App 與「應用程式」資料夾捷徑，打開後拖過去就安裝 |
 
 流程：
 
@@ -62,13 +65,13 @@ open build/NetScanner.app
 2. 組出 `build/NetScanner.app`：放入執行檔、`Info.plist`、各語言的 `*.lproj`、`oui.txt`（若存在）
 3. 由 `Icon/icon-1024.png` 產生 `AppIcon.icns`
 4. 以 ad-hoc 簽章（`codesign --sign -`）
-5. 加了 `--zip` 時壓成 zip
+5. 加了 `--zip` 時壓成 zip、加了 `--dmg` 時做成 DMG
 
 產生 Release 用的兩個壓縮檔：
 
 ```bash
-./build-app.sh arm64 --zip
-./build-app.sh x86_64 --zip
+./build-app.sh arm64 --zip --dmg
+./build-app.sh x86_64 --zip --dmg
 ```
 
 App 沒有開 App Sandbox，因為需要執行 `arp`、`lsof` 與使用 ICMP socket。第一次掃描時 macOS 會詢問「區域網路」存取權限，請允許。

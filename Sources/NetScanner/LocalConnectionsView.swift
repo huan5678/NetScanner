@@ -2,23 +2,53 @@ import ScannerCore
 import SwiftUI
 
 /// 本機哪些 port 在監聽、哪些連線正在使用（lsof）
-struct LocalConnectionsView: View {
+/// 本機連線頁的資料；放在視窗層，讓視窗層的設定欄也讀得到選中的那一列
+@Observable @MainActor final class LocalModel {
     enum Filter: String, CaseIterable { case all = "全部", listening = "監聽中", connected = "連線中" }
 
-    let search: String
-    @State private var sockets: [LocalSocket] = []
-    @State private var filter = Filter.all
-    @State private var loading = false
-    @State private var selection: LocalSocket.ID?
-    @State private var pendingKill: LocalSocket?   // 等使用者確認要結束的程式
-    @State private var killError: String?
+    var sockets: [LocalSocket] = []
+    var filter = Filter.all
+    var loading = false
+    var selection: LocalSocket.ID?
+    var pendingKill: LocalSocket?   // 等使用者確認要結束的程式
+    var killError: String?
 
-    private var selected: LocalSocket? { sockets.first { $0.id == selection } }
+    var selected: LocalSocket? { sockets.first { $0.id == selection } }
+
+    func end(_ s: LocalSocket, force: Bool) {
+        do {
+            try NetScan.terminate(pid: s.pid, force: force)
+        } catch {
+            killError = error.localizedDescription
+            return
+        }
+        selection = nil
+        Task {
+            try? await Task.sleep(for: .milliseconds(500))   // 等程式關掉 socket 再重新整理
+            await reload()
+        }
+    }
+
+    func reload() async {
+        loading = true
+        // 監聽中的排前面，再依 port 排序
+        sockets = await NetScan.localSockets().sorted {
+            ($0.isListening ? 0 : 1, $0.localPort, $0.command) < ($1.isListening ? 0 : 1, $1.localPort, $1.command)
+        }
+        loading = false
+    }
+}
+
+struct LocalConnectionsView: View {
+
+    @Bindable var model: LocalModel
+    let search: String
+    let refreshToken: Int              // 選單「重新整理本機連線」（⌘R）每按一次加 1
 
     private var shown: [LocalSocket] {
         let q = search.lowercased()
-        return sockets.filter { s in
-            switch filter {
+        return model.sockets.filter { s in
+            switch model.filter {
             case .all: break
             case .listening: guard s.isListening else { return false }
             case .connected: guard s.remote != nil else { return false }
@@ -32,24 +62,21 @@ struct LocalConnectionsView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Picker("", selection: $filter) {
-                    ForEach(Filter.allCases, id: \.self) { Text(LocalizedStringKey($0.rawValue)) }
+                Picker("", selection: $model.filter) {
+                    ForEach(LocalModel.Filter.allCases, id: \.self) { Text(LocalizedStringKey($0.rawValue)) }
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .fixedSize()
                 Spacer()
-                if loading { ProgressView().controlSize(.small) }
-                Button("結束程式…", role: .destructive) { pendingKill = selected }
-                    .disabled(selected == nil)
-                    .help("結束佔用所選 port 的程式")
-                Button("重新整理") { Task { await reload() } }
-                    .keyboardShortcut("r")
-                    .disabled(loading)
+                if model.loading { ProgressView().controlSize(.small) }
+                Button("重新整理") { Task { await model.reload() } }
+                    .help("重新讀取本機連線（⌘R）")
+                    .disabled(model.loading)
             }
             .padding(8)
 
-            Table(shown, selection: $selection) {
+            Table(shown, selection: $model.selection) {
                 TableColumn("程式") { s in Text(s.command).textSelection(.enabled) }
                     .width(min: 120, ideal: 160)
                 TableColumn("PID") { s in Text(String(s.pid)).monospacedDigit() }
@@ -67,13 +94,13 @@ struct LocalConnectionsView: View {
                 .width(min: 80, ideal: 100)
             }
             .contextMenu(forSelectionType: LocalSocket.ID.self) { ids in
-                if let s = sockets.first(where: { $0.id == ids.first }) {
-                    Button("結束程式…") { pendingKill = s }
+                if let s = model.sockets.first(where: { $0.id == ids.first }) {
+                    Button("結束程式…") { model.pendingKill = s }
                 }
             }
 
             HStack {
-                Text("\(sockets.filter(\.isListening).count) 個監聽 · \(sockets.filter { $0.remote != nil }.count) 個連線")
+                Text("\(model.sockets.filter(\.isListening).count) 個監聽 · \(model.sockets.filter { $0.remote != nil }.count) 個連線")
                 Spacer()
                 Text("只列出目前使用者的程式；系統服務要在終端機執行 sudo lsof -nP -i")
             }
@@ -81,43 +108,56 @@ struct LocalConnectionsView: View {
             .foregroundStyle(.secondary)
             .padding(8)
         }
-        .task { await reload() }
-        .alert(pendingKill.map { Text("要結束「\($0.command)」（PID \(String($0.pid))）嗎？") } ?? Text(verbatim: ""),
-               isPresented: Binding(get: { pendingKill != nil }, set: { if !$0 { pendingKill = nil } }),
-               presenting: pendingKill) { s in
-            Button("結束", role: .destructive) { end(s, force: false) }
-            Button("強制結束", role: .destructive) { end(s, force: true) }
-            Button("取消", role: .cancel) {}
+        .task { await model.reload() }
+        .onChange(of: refreshToken) { Task { await model.reload() } }
+        .alert(model.pendingKill.map { Text("要結束「\($0.command)」（PID \(String($0.pid))）嗎？") } ?? Text(verbatim: ""),
+               isPresented: Binding(get: { model.pendingKill != nil }, set: { if !$0 { model.pendingKill = nil } }),
+               presenting: model.pendingKill) { s in
+            Button("取消", role: .cancel) {}.keyboardShortcut(.defaultAction)
+            Button("結束", role: .destructive) { model.end(s, force: false) }
+            Button("強制結束", role: .destructive) { model.end(s, force: true) }
         } message: { s in
             Text("它正在使用 \(s.local)。強制結束會立刻停止程式，未儲存的資料可能遺失。")
         }
-        .alert("無法結束程式", isPresented: Binding(get: { killError != nil }, set: { if !$0 { killError = nil } })) {
+        .alert("無法結束程式", isPresented: Binding(get: { model.killError != nil }, set: { if !$0 { model.killError = nil } })) {
             Button("好") {}
         } message: {
-            Text(killError ?? "")
+            Text(model.killError ?? "")
         }
     }
+}
 
-    private func end(_ s: LocalSocket, force: Bool) {
-        do {
-            try NetScan.terminate(pid: s.pid, force: force)
-        } catch {
-            killError = error.localizedDescription
-            return
-        }
-        selection = nil
-        Task {
-            try? await Task.sleep(for: .milliseconds(500))   // 等程式關掉 socket 再重新整理
-            await reload()
-        }
-    }
+/// 本機連線頁的設定欄：選中那一列的程式細節與結束按鈕（掛在視窗層）
+struct LocalDetails: View {
+    let model: LocalModel
 
-    private func reload() async {
-        loading = true
-        // 監聽中的排前面，再依 port 排序
-        sockets = await NetScan.localSockets().sorted {
-            ($0.isListening ? 0 : 1, $0.localPort, $0.command) < ($1.isListening ? 0 : 1, $1.localPort, $1.command)
+    var body: some View { details }
+
+    /// 右側設定欄：選中那一列的程式細節與結束按鈕（和主機頁一樣，動作都在右邊）
+    @ViewBuilder private var details: some View {
+        if let s = model.selected {
+            VStack(spacing: 0) {
+                Form {
+                    Section(s.command) {
+                        LabeledContent(String("PID"), value: String(s.pid))
+                        LabeledContent("佔用", value: s.local)
+                        if let remote = s.remote { LabeledContent("遠端位址", value: remote) }
+                        LabeledContent("狀態", value: s.state ?? (s.isListening ? "LISTEN" : "—"))
+                        LabeledContent("同程式其他 socket", value: String(model.sockets.filter { $0.pid == s.pid }.count - 1))
+                    }
+                    Section {
+                        Text("只結束這一個 PID，不會連同名的其他程式一起關。").foregroundStyle(.secondary)
+                    }
+                }
+                .formStyle(.grouped)
+                Button("結束程式…", role: .destructive) { model.pendingKill = s }
+                    .controlSize(.large)
+                    .frame(maxWidth: .infinity)
+                    .padding(12)
+            }
+        } else {
+            ContentUnavailableView("選一列查看程式細節", systemImage: "cursorarrow.click",
+                                   description: Text("可以在這裡結束佔用 port 的程式。"))
         }
-        loading = false
     }
 }

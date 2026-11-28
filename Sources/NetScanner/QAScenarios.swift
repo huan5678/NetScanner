@@ -1,0 +1,317 @@
+#if QA
+// QA 模式：只在用 -DQA 編譯的版本裡（scripts/qa-run.sh）。
+// 依序把視窗切到每個情景、截圖，寫出 manifest.json 給審查頁用，跑完自動結束。
+import AppKit
+import ScannerCore
+import SwiftUI
+
+@MainActor enum QARunner {
+    static var sidebarChanges = 0
+    static let selectFirstSNMPRow = Notification.Name("QASelectFirstSNMPRow")
+    struct Scenario {
+        let id: String
+        let title: String
+        let expect: String
+        let setup: @MainActor () async -> Void
+    }
+
+    static func runIfRequested(model: AppModel, selection: Binding<SidebarItem?>, showInspector: Binding<Bool>) async {
+        let env = ProcessInfo.processInfo.environment
+        guard let dir = env["NETSCAN_QA_DIR"] else { return }
+        let out = URL(fileURLWithPath: dir)
+        try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        let prefix = env["NETSCAN_QA_PREFIX"] ?? ""
+        let only = env["NETSCAN_QA_ONLY"].flatMap { $0.isEmpty ? nil : Set($0.split(separator: ",").map(String.init)) }
+
+        try? await Task.sleep(for: .milliseconds(800))   // 等視窗出現
+        if let w = mainWindow() {
+            w.setContentSize(NSSize(width: 1100, height: 720))
+            w.center()
+        }
+
+        var manifest: [[String: String]] = []
+        for sc in scenarios(model: model, selection: selection, showInspector: showInspector) {
+            if let only, !only.contains(sc.id) { continue }
+            await sc.setup()
+            try? await Task.sleep(for: .milliseconds(900))   // 等畫面與動畫穩定
+            let file = "\(prefix)\(sc.id).png"
+            capture(to: out.appendingPathComponent(file))
+            var entry = ["id": prefix + sc.id, "title": sc.title, "expect": sc.expect, "image": file]
+            if let d = defaultButtonTitle(), !d.isEmpty { entry["auto"] = "對話框的預設按鈕（Return）：\(d)" }
+            manifest.append(entry)
+        }
+        // 清掉測試時加的最愛
+        for h in model.hosts.values where model.favoriteKey(for: h) != nil { model.toggleFavorite(h) }
+
+        if let data = try? JSONSerialization.data(withJSONObject: manifest, options: [.prettyPrinted, .sortedKeys]) {
+            try? data.write(to: out.appendingPathComponent("\(prefix)manifest.json"))
+        }
+        NSApp.terminate(nil)
+    }
+
+    // MARK: 情景
+
+    private static func scenarios(model: AppModel, selection: Binding<SidebarItem?>,
+                                  showInspector: Binding<Bool>) -> [Scenario] {
+        func waitScan() async { while model.scanTask != nil { try? await Task.sleep(for: .milliseconds(100)) } }
+        var key: String { model.sortedHosts.first.map(\.favoriteKey) ?? "ip:127.0.0.1" }
+        var session: HostSession { model.session(for: key) }
+        func waitSession() async { while session.busy { try? await Task.sleep(for: .milliseconds(100)) } }
+
+        return [
+            Scenario(id: "01-empty", title: "第一次開啟",
+                     expect: "掃描列在最上方；下面顯示「共 254 個位址、49 個 port」；引導說明在下方空白區域的正中央（垂直、水平都置中），提到 ⌘R 與區域網路權限。") {
+                selection.wrappedValue = .all
+                model.range = "192.168.0.0/24"
+                model.portsText = ""
+            },
+            Scenario(id: "02-range-large", title: "網段很大時的提醒",
+                     expect: "網段 10.0.0.0/16：掃描列下方出現橙色警告，說範圍很大、掃描可能要好幾分鐘。") {
+                model.range = "10.0.0.0/16"
+            },
+            Scenario(id: "03-range-invalid", title: "網段打錯",
+                     expect: "網段 192.168.0.300：停止打字約 0.6 秒後，掃描列下方才出現紅色錯誤；打字當下不會一個字就跳錯。") {
+                model.range = "192.168.0.300"
+                try? await Task.sleep(for: .milliseconds(900))
+            },
+            Scenario(id: "03b-cidr-host-bits", title: "ip/n 的 IP 不是網段開頭",
+                     expect: "網段 192.168.1.5/24：下方橙色提醒「不是網段開頭，實際會掃 192.168.1.0/24（192.168.1.1～192.168.1.254）」，旁邊有「改成 192.168.1.0/24」按鈕。") {
+                model.range = "192.168.1.5/24"
+                try? await Task.sleep(for: .milliseconds(900))
+            },
+            Scenario(id: "04-scanning", title: "掃描進行中",
+                     expect: "工具列有進度條；掃描按鈕變成「停止」；表格邊掃邊出現。") {
+                model.range = "127.0.0.1"
+                model.startScan()
+            },
+            Scenario(id: "05-results", title: "所有主機（掃描結果）",
+                     expect: "表格欄位都看得到；上方篩選有數量；底部有「按兩下一列打開主機頁」與匯出 CSV；左側列出主機。") {
+                await waitScan()
+            },
+            Scenario(id: "06-host-ports", title: "主機頁：Port",
+                     expect: "上方是 Port｜SNMP｜Modbus 分段切換，旁邊只有一顆「▶ 掃描 Port」；下方是 Port 結果表格；右側設定欄只有這台的 port 欄位（有外框），底部沒有按鈕。") {
+                showInspector.wrappedValue = true
+                session.step = .ports
+                selection.wrappedValue = .host(key)
+            },
+            Scenario(id: "06b-narrow", title: "視窗縮到最小",
+                     expect: "視窗縮到最小（1000×600）：分段切換、執行按鈕、表格與右側設定欄都完整，沒有東西被切掉。") {
+                if let w = mainWindow() { w.setContentSize(NSSize(width: 1000, height: 600)) }
+                try? await Task.sleep(for: .milliseconds(500))
+            },
+            Scenario(id: "07-inspector-hidden", title: "設定欄關起來時",
+                     expect: "右側設定欄收起，左側邊欄維持展開（開關設定欄時左側不會先收合再展開）。") {
+                QARunner.sidebarChanges = 0
+                let mins = await measureToggles(showInspector)
+                print("QA sidebar before/min pairs=\(mins)")
+                print("QA sidebarChanges=\(QARunner.sidebarChanges)")
+                if let w = mainWindow() { w.setContentSize(NSSize(width: 1280, height: 800)) }
+                setSidebarWidth(250)   // 量測時拉寬過，還原給後面的截圖
+            },
+            Scenario(id: "07b-open-from-list", title: "從所有主機點進主機頁",
+                     expect: "視窗 1027 寬、從「所有主機」點進主機頁（設定欄隨之出現）：左側邊欄維持原寬度，設定欄完整顯示。") {
+                showInspector.wrappedValue = true
+                mainWindow()?.setContentSize(NSSize(width: 1027, height: 660))
+                var log: [String] = []
+                for _ in 0..<3 {
+                    selection.wrappedValue = .all
+                    try? await Task.sleep(for: .milliseconds(600))
+                    let before = sidebarWidth()
+                    selection.wrappedValue = .host(key)
+                    var low = before
+                    for _ in 0..<60 { try? await Task.sleep(for: .milliseconds(12)); low = min(low, sidebarWidth()) }
+                    log.append("\(Int(before))->min \(Int(low)) end \(Int(sidebarWidth()))")
+                }
+                print("QA open-from-list", log)
+            },
+            Scenario(id: "08-snmp-error", title: "SNMP 失敗時的錯誤訊息",
+                     expect: "切到 SNMP：分段切換旁的按鈕變成「▶ 開始 Walk」；下方紅色錯誤（含警告圖示）文字完整、可換行。") {
+                showInspector.wrappedValue = true
+                session.step = .snmp
+                session.perform { await session.snmp.run(ip: "127.0.0.1", account: key) }
+                await waitSession()
+            },
+            Scenario(id: "09-snmp-sheet-v2c", title: "SNMP 連線設定（v2c）",
+                     expect: "設定視窗高度剛好包住內容；版本、Port（附範圍說明）、Community、存進鑰匙圈、按鈕都看得到。") {
+                session.editingSNMP = true
+            },
+            Scenario(id: "10-snmp-sheet-v3", title: "SNMP 連線設定（v3，資料不完整）",
+                     expect: "v3 沒填使用者：底部紅字「請填使用者名稱」，「完成」按鈕變灰不能按；按鈕沒被擠出視窗。") {
+                session.editingSNMP = false
+                try? await Task.sleep(for: .milliseconds(500))
+                session.snmp.creds.version = .v3
+                session.snmp.creds.user = ""
+                session.editingSNMP = true
+            },
+            Scenario(id: "11-modbus", title: "主機頁：Modbus 步驟",
+                     expect: "右側設定欄分成「連線」「讀取」；可輸入的欄位（Port、Unit ID、起始位址、數量）都有外框，一眼看得出能輸入；多筆寫入、Unit ID 掃描收在可展開區塊。") {
+                session.editingSNMP = false
+                session.snmp.creds = SNMPCredentials()
+                try? await Task.sleep(for: .milliseconds(500))
+                session.step = .modbus
+            },
+            Scenario(id: "12-modbus-confirm", title: "Modbus 寫入確認",
+                     expect: "確認對話框寫清楚主機、unit、位址與值；預設（藍色）按鈕是「取消」，不是「寫入」。") {
+                session.modbus.pendingWrite = .init(target: .holding, address: 4, values: [55])
+            },
+            Scenario(id: "13-run-port", title: "執行 Port 之後",
+                     expect: "三個工具各自獨立：在 Port 按「掃描 Port」只重掃 port，完成後狀態顯示 ✓ 與開放數；沒有「全部執行」，工具列也沒有第二顆執行鈕。") {
+                session.modbus.pendingWrite = nil
+                try? await Task.sleep(for: .milliseconds(500))
+                session.step = .ports
+                model.run(key: key)
+                try? await Task.sleep(for: .milliseconds(200))
+                await waitSession()
+            },
+            Scenario(id: "13b-snmp-large", title: "SNMP Walk 大量結果",
+                     expect: "對本機測試 agent 走整棵樹（約上萬筆）：結果邊收邊顯示，App 不會卡住或閃退；完成後狀態顯示筆數與時間。") {
+                guard let port = ProcessInfo.processInfo.environment["NETSCAN_QA_SNMP_PORT"].flatMap(UInt16.init) else { return }
+                session.snmp.creds = SNMPCredentials()
+                session.snmp.creds.port = port
+                session.snmp.rootText = "1.3.6.1"
+                session.step = .snmp
+                session.perform { await session.snmp.run(ip: "127.0.0.1", account: key) }
+                // 跑的同時切換步驟與設定欄，模擬使用者操作
+                for i in 0..<6 {
+                    try? await Task.sleep(for: .milliseconds(400))
+                    showInspector.wrappedValue.toggle()
+                                        session.step = i.isMultiple(of: 2) ? .ports : .snmp
+                }
+                session.step = .snmp
+                showInspector.wrappedValue = true
+                await waitSession()
+            },
+            Scenario(id: "13c-mib", title: "匯入 MIB 檔後的 SNMP 結果",
+                     expect: "右側設定欄的「MIB 檔」列出匯入的 MIB 與定義數；結果的名稱改用 MIB（例如 ifOperStatus.1），列舉值顯示成 up (1)；選一列時下方顯示 MIB 說明；表格上方是分頁（第 1–100 筆，共 N 筆）。") {
+                let dir = URL(fileURLWithPath: "/usr/share/snmp/mibs")
+                let names = ["SNMPv2-SMI", "SNMPv2-TC", "SNMPv2-CONF", "SNMPv2-MIB", "IF-MIB", "IANAifType-MIB", "HOST-RESOURCES-MIB"]
+                MIBLibrary.shared.importURLs(names.map { dir.appendingPathComponent("\($0).txt") })
+                while MIBLibrary.shared.loading || MIBLibrary.shared.index.isEmpty { try? await Task.sleep(for: .milliseconds(100)) }
+                session.snmp.rootText = "1.3.6.1.2.1.2.2.1.8"   // ifOperStatus
+                session.step = .snmp
+                session.perform { await session.snmp.run(ip: "127.0.0.1", account: key) }
+                await waitSession()
+                NotificationCenter.default.post(name: QARunner.selectFirstSNMPRow, object: nil)
+                try? await Task.sleep(for: .milliseconds(300))
+            },
+            Scenario(id: "14-favorites", title: "我的最愛",
+                     expect: "卡片顯示名稱、在線狀態、IP 與 port；左側這台只出現在「我的最愛」區，不會在「主機」區重複；工具列是「↻ 重掃最愛」。") {
+                if let h = model.host(for: key), model.favoriteKey(for: h) == nil { model.toggleFavorite(h) }
+                selection.wrappedValue = .favorites
+            },
+            Scenario(id: "15-local", title: "本機連線",
+                     expect: "表格列出程式與 port；右側設定欄在沒選列時顯示「選一列查看程式細節」；上方有篩選與「重新整理」。") {
+                selection.wrappedValue = .local
+                try? await Task.sleep(for: .milliseconds(1500))   // 等 lsof
+            },
+            Scenario(id: "15b-local-toggle", title: "本機連線：開關設定欄",
+                     expect: "在本機連線頁開關設定欄（包含左側邊欄拉寬到 320 的情況），左側邊欄寬度都不變。") {
+                let mins = await measureToggles(showInspector)
+                print("QA local sidebar before/min pairs=\(mins)")
+                showInspector.wrappedValue = true
+                mainWindow()?.setContentSize(NSSize(width: 1280, height: 800))
+                setSidebarWidth(250)
+                try? await Task.sleep(for: .milliseconds(400))
+            },
+        ]
+    }
+
+    // MARK: 截圖（只畫自己的視窗，不需要螢幕錄製權限）
+
+    static func mainWindow() -> NSWindow? {
+        NSApp.windows
+            .filter { $0.isVisible && $0.sheetParent == nil && !($0 is NSPanel) }
+            .max { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }
+    }
+
+    private static func render(_ w: NSWindow, hideMaterials: Bool = false) -> NSBitmapImageRep? {
+        guard let v = w.contentView?.superview ?? w.contentView,
+              let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return nil }
+        // 毛玻璃背景畫不出來（會變全黑），截圖時暫時藏起來，背景由 capture 先畫
+        let hidden = hideMaterials ? descendants(of: v).compactMap { $0 as? NSVisualEffectView }.filter { !$0.isHidden } : []
+        hidden.forEach { $0.isHidden = true }
+        v.cacheDisplay(in: v.bounds, to: rep)
+        hidden.forEach { $0.isHidden = false }
+        return rep
+    }
+
+    /// 左側邊欄目前的寬度（NavigationSplitView 底下的 NSSplitView 第一欄）
+    static func sidebarWidth() -> CGFloat {
+        guard let root = mainWindow()?.contentView?.superview else { return -1 }
+        let splits = descendants(of: root).compactMap { $0 as? NSSplitView }.filter { $0.arrangedSubviews.count >= 2 }
+        guard let nav = sidebarSplit(splits) else { return -1 }
+        return nav.arrangedSubviews[0].isHidden ? 0 : nav.arrangedSubviews[0].frame.width
+    }
+
+    /// 在幾種視窗大小與左側邊欄寬度下開關設定欄，逐格量左側邊欄的寬度（開關前／過程中最小值）
+    static func measureToggles(_ showInspector: Binding<Bool>) async -> [Int] {
+        var mins: [Int] = []
+        for (size, sidebar) in [(NSSize(width: 1100, height: 720), 250.0), (NSSize(width: 1000, height: 600), 250.0),
+                        (NSSize(width: 1500, height: 900), 250.0), (NSSize(width: 1100, height: 720), 320.0),
+                        (NSSize(width: 1300, height: 800), 320.0)] {
+            mainWindow()?.setContentSize(size)
+            try? await Task.sleep(for: .milliseconds(400))
+            setSidebarWidth(sidebar)   // 使用者拉寬過左側邊欄的情況
+            try? await Task.sleep(for: .milliseconds(400))
+            for value in [false, true] {
+                let before = sidebarWidth()
+                showInspector.wrappedValue = value
+                var low = before
+                for _ in 0..<60 {   // 約 0.7 秒，每 12ms 量一次左側邊欄寬度
+                    try? await Task.sleep(for: .milliseconds(12))
+                    low = min(low, sidebarWidth())
+                }
+                mins.append(Int(before)); mins.append(Int(low))
+            }
+        }
+        showInspector.wrappedValue = false
+        try? await Task.sleep(for: .milliseconds(500))
+        return mins
+    }
+
+    /// 左側邊欄所在的 NSSplitView：設定欄掛在視窗層時外面還有一層，取「最左邊那一欄最窄」的
+    private static func sidebarSplit(_ splits: [NSSplitView]) -> NSSplitView? {
+        splits.min { $0.arrangedSubviews[0].frame.width < $1.arrangedSubviews[0].frame.width }
+    }
+
+    static func setSidebarWidth(_ w: CGFloat) {
+        guard let root = mainWindow()?.contentView?.superview else { return }
+        let splits = descendants(of: root).compactMap { $0 as? NSSplitView }.filter { $0.arrangedSubviews.count >= 2 }
+        sidebarSplit(splits)?.setPosition(w, ofDividerAt: 0)
+    }
+
+    private static func descendants(of v: NSView) -> [NSView] { v.subviews + v.subviews.flatMap(descendants) }
+
+    /// 最上層對話框裡按 Return 會觸發的按鈕
+    private static func defaultButtonTitle() -> String? {
+        guard var top = mainWindow()?.attachedSheet else { return nil }
+        while let next = top.attachedSheet { top = next }
+        guard let root = top.contentView?.superview ?? top.contentView else { return nil }
+        return descendants(of: root).compactMap { $0 as? NSButton }.first { $0.keyEquivalent == "\r" }?.title
+    }
+
+    /// 主視窗加上疊在上面的 sheet／alert（可多層）合成一張圖
+    private static func capture(to url: URL) {
+        guard let w = mainWindow(), let base = render(w) else { return }
+        let size = w.frame.size
+        let image = NSImage(size: size)
+        image.lockFocus()
+        base.draw(in: NSRect(origin: .zero, size: size))
+        var parent = w
+        while let sheet = parent.attachedSheet, let rep = render(sheet, hideMaterials: true) {
+            NSColor.black.withAlphaComponent(0.12).setFill()
+            NSRect(origin: .zero, size: size).fill(using: .sourceAtop)
+            let f = sheet.frame
+            let r = NSRect(x: f.minX - w.frame.minX, y: f.minY - w.frame.minY, width: f.width, height: f.height)
+            NSColor.windowBackgroundColor.setFill()
+            NSBezierPath(roundedRect: r, xRadius: 12, yRadius: 12).fill()
+            rep.draw(in: r, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            parent = sheet
+        }
+        image.unlockFocus()
+        if let tiff = image.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+            try? png.write(to: url)
+        }
+    }
+}
+#endif

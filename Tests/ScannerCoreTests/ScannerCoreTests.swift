@@ -212,3 +212,49 @@ func liveUDP() async throws {
     #expect(await NetScan.probe("127.0.0.1", port, timeout: 2) == .refused)
     #expect(await NetScan.pingSweep([IPv4.parse("127.0.0.1")!], wait: 0.5) == [IPv4.parse("127.0.0.1")!])
 }
+
+@Test func cidrWithHostBitsIsFlagged() {
+    #expect(NetScan.cidrFixes("192.168.1.0/24, 10.0.0.0/16") == [])
+    #expect(NetScan.cidrFixes("192.168.1.5/24") == [.init(given: "192.168.1.5/24", network: "192.168.1.0/24",
+                                                          first: "192.168.1.1", last: "192.168.1.254")])
+    #expect(NetScan.cidrFixes("10.1.2.3 / 16 192.168.0.9") .map(\.network) == ["10.1.0.0/16"])
+    #expect(NetScan.cidrFixes("192.168.1.7/32") == [])   // /32 就是單一主機
+}
+
+/// 手動組一筆路由表項目（rt_msghdr + sockaddr_in + sockaddr_dl），確認 sysctl 版 ARP 解析讀得出 IP 與 MAC
+@Test func arpRouteDumpParses() {
+    func bytes<T>(_ v: T) -> [UInt8] { withUnsafeBytes(of: v) { Array($0) } }
+    var sin = sockaddr_in()
+    sin.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+    sin.sin_family = sa_family_t(AF_INET)
+    sin.sin_addr.s_addr = UInt32(0xC0A8_0101).bigEndian   // 192.168.1.1
+    var sdl = sockaddr_dl()
+    sdl.sdl_len = UInt8(MemoryLayout<sockaddr_dl>.size)
+    sdl.sdl_family = sa_family_t(AF_LINK)
+    sdl.sdl_nlen = 3
+    sdl.sdl_alen = 6
+    withUnsafeMutableBytes(of: &sdl.sdl_data) { d in
+        for (i, b) in (Array("en0".utf8) + [0x30, 0x4F, 0x75, 0xFB, 0x2B, 0x28]).enumerated() { d[i] = b }
+    }
+    var hdr = rt_msghdr()
+    let body = bytes(sin) + bytes(sdl)
+    hdr.rtm_msglen = UInt16(MemoryLayout<rt_msghdr>.size + body.count)
+    let one = bytes(hdr) + body
+    // 第二筆：MAC 全是 0（還沒解析完成），要略過
+    var empty = sdl
+    withUnsafeMutableBytes(of: &empty.sdl_data) { d in for i in 3..<9 { d[i] = 0 } }
+    var sin2 = sin
+    sin2.sin_addr.s_addr = UInt32(0xC0A8_0102).bigEndian
+    let body2 = bytes(sin2) + bytes(empty)
+    let two = bytes(hdr) + body2
+    #expect(NetScan.parseRouteDump(one + two) == [0xC0A8_0101: "30:4F:75:FB:2B:28"])
+}
+
+@Test func offLinkTargetsAreDetected() throws {
+    let lan: [(net: UInt32, mask: UInt32)] = [(0xC0A8_0100, 0xFFFF_FF00)]   // 192.168.1.0/24
+    #expect(!NetScan.hasOffLinkTargets(try NetScan.parseRange("192.168.1.0/24"), networks: lan))
+    #expect(NetScan.hasOffLinkTargets(try NetScan.parseRange("192.168.59.0/24"), networks: lan))   // 經 VPN
+    #expect(NetScan.hasOffLinkTargets(try NetScan.parseRange("192.168.1.10, 10.0.0.1"), networks: lan))
+    #expect(NetScan.hasOffLinkTargets([0xC0A8_0105], networks: []))   // 沒有任何區網介面
+    #expect(!NetScan.hasOffLinkTargets([0x7F00_0001], networks: lan))  // 127.0.0.1 是本機，不算經過路由器
+}

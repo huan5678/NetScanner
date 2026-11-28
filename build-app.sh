@@ -1,12 +1,13 @@
 #!/bin/bash
 # 編譯並包成 build/NetScanner.app（未啟用 App Sandbox，才能執行 arp 與 ICMP socket）
 #
-# 用法：./build-app.sh [universal|arm64|x86_64] [--zip]
+# 用法：./build-app.sh [universal|arm64|x86_64] [--zip] [--dmg]
 #   universal（預設）同時支援 Apple Silicon 與 Intel
 #   arm64            只給 Apple Silicon（M 系列）
 #   x86_64           只給 Intel Mac
 #   --zip            另外壓成 build/NetScanner-v<版本>-<名稱>.zip（放到 GitHub Release 用）
 #                    名稱：Universal / AppleSilicon-M-arm64 / Intel-x86_64，讓使用者一眼看出該下載哪個
+#   --dmg            另外做成 build/NetScanner-v<版本>-<名稱>.dmg：裡面是 App 和「應用程式」資料夾捷徑，拖過去就安裝
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -15,7 +16,7 @@ case "$ARCH" in
   universal) ARCHS=(--arch arm64 --arch x86_64); LABEL=Universal ;;
   arm64) ARCHS=(--arch arm64); LABEL=AppleSilicon-M-arm64 ;;
   x86_64) ARCHS=(--arch x86_64); LABEL=Intel-x86_64 ;;
-  *) echo "用法：./build-app.sh [universal|arm64|x86_64] [--zip]" >&2; exit 1 ;;
+  *) echo "用法：./build-app.sh [universal|arm64|x86_64] [--zip] [--dmg]" >&2; exit 1 ;;
 esac
 
 swift build -c release "${ARCHS[@]}"
@@ -39,10 +40,25 @@ if [ -f Resources/oui.txt ]; then cp Resources/oui.txt "$APP/Contents/Resources/
 codesign --force --sign - "$APP"
 echo "完成：$APP（$(lipo -archs "$APP/Contents/MacOS/NetScanner")）"
 
-if [ "${2:-}" = "--zip" ]; then
-  VERSION=$(plutil -extract CFBundleShortVersionString raw Info.plist)
-  ZIP="build/NetScanner-v$VERSION-$LABEL.zip"
-  rm -f "$ZIP"
-  ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP"
-  echo "壓縮檔：$ZIP"
-fi
+VERSION=$(plutil -extract CFBundleShortVersionString raw Info.plist)
+for opt in "${@:2}"; do
+  case "$opt" in
+    --zip)
+      ZIP="build/NetScanner-v$VERSION-$LABEL.zip"
+      rm -f "$ZIP"
+      ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP"
+      echo "壓縮檔：$ZIP"
+      ;;
+    --dmg)
+      DMG="build/NetScanner-v$VERSION-$LABEL.dmg"
+      STAGE=$(mktemp -d)
+      ditto "$APP" "$STAGE/NetScanner.app"
+      ln -s /Applications "$STAGE/Applications"   # 打開 DMG 後把 App 拖到這個捷徑就是安裝
+      rm -f "$DMG"
+      hdiutil create -quiet -volname "NetScanner $VERSION" -srcfolder "$STAGE" -fs HFS+ -format UDZO -ov "$DMG"
+      rm -rf "$STAGE"
+      echo "磁碟映像：$DMG"
+      ;;
+    *) echo "不認得的選項：$opt" >&2; exit 1 ;;
+  esac
+done
