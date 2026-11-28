@@ -1,13 +1,26 @@
 #!/bin/bash
 # 編譯並包成 build/NetScanner.app（未啟用 App Sandbox，才能執行 arp 與 ICMP socket）
+#
+# 用法：./build-app.sh [universal|arm64|x86_64] [--zip]
+#   universal（預設）同時支援 Apple Silicon 與 Intel
+#   arm64            只給 Apple Silicon（M 系列）
+#   x86_64           只給 Intel Mac
+#   --zip            另外壓成 build/NetScanner-v<版本>-<架構>.zip（放到 GitHub Release 用）
 set -euo pipefail
 cd "$(dirname "$0")"
-# Universal binary：同時支援 Apple Silicon（arm64）與 Intel（x86_64）
-swift build -c release --arch arm64 --arch x86_64
+
+ARCH="${1:-universal}"
+case "$ARCH" in
+  universal) ARCHS=(--arch arm64 --arch x86_64) ;;
+  arm64 | x86_64) ARCHS=(--arch "$ARCH") ;;
+  *) echo "用法：./build-app.sh [universal|arm64|x86_64] [--zip]" >&2; exit 1 ;;
+esac
+
+swift build -c release "${ARCHS[@]}"
 APP=build/NetScanner.app
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)/NetScanner" "$APP/Contents/MacOS/"
+cp "$(swift build -c release "${ARCHS[@]}" --show-bin-path)/NetScanner" "$APP/Contents/MacOS/"
 cp Info.plist "$APP/Contents/"
 cp -R Resources/*.lproj "$APP/Contents/Resources/"
 # App 圖示：由 Icon/icon-1024.png 產生 AppIcon.icns（Info.plist 的 CFBundleIconFile 指向它）
@@ -22,4 +35,12 @@ if [ -f Icon/icon-1024.png ]; then
 fi
 if [ -f Resources/oui.txt ]; then cp Resources/oui.txt "$APP/Contents/Resources/"; else echo "提示：沒有 Resources/oui.txt，製造商欄會是空的（執行 ./fetch-oui.sh）"; fi
 codesign --force --sign - "$APP"
-echo "完成：$APP"
+echo "完成：$APP（$(lipo -archs "$APP/Contents/MacOS/NetScanner")）"
+
+if [ "${2:-}" = "--zip" ]; then
+  VERSION=$(plutil -extract CFBundleShortVersionString raw Info.plist)
+  ZIP="build/NetScanner-v$VERSION-$ARCH.zip"
+  rm -f "$ZIP"
+  ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP"
+  echo "壓縮檔：$ZIP"
+fi

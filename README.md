@@ -23,7 +23,7 @@
 
 ## 系統需求
 
-- macOS 14 Sonoma 以上，Apple Silicon 與 Intel Mac 皆可（universal binary）
+- macOS 14 Sonoma 以上，Apple Silicon 與 Intel Mac 皆可
 - 從原始碼建置需要 Xcode（或 Command Line Tools）提供的 Swift 5.10 以上
 
 ## 建置與執行
@@ -42,10 +42,31 @@ open build/NetScanner.app
 
 ### `build-app.sh`
 
-1. `swift build -c release --arch arm64 --arch x86_64`（universal binary）
+```bash
+./build-app.sh [universal|arm64|x86_64] [--zip]
+```
+
+| 參數 | 說明 |
+| --- | --- |
+| `universal`（預設） | 同時包含 Apple Silicon 與 Intel 的執行檔 |
+| `arm64` | 只給 Apple Silicon（M 系列）Mac |
+| `x86_64` | 只給 Intel Mac |
+| `--zip` | 另外壓成 `build/NetScanner-v<版本>-<架構>.zip`，版本取自 `Info.plist` |
+
+流程：
+
+1. `swift build -c release --arch …`
 2. 組出 `build/NetScanner.app`：放入執行檔、`Info.plist`、各語言的 `*.lproj`、`oui.txt`（若存在）
 3. 由 `Icon/icon-1024.png` 產生 `AppIcon.icns`
 4. 以 ad-hoc 簽章（`codesign --sign -`）
+5. 加了 `--zip` 時壓成 zip
+
+產生 Release 用的兩個壓縮檔：
+
+```bash
+./build-app.sh arm64 --zip
+./build-app.sh x86_64 --zip
+```
 
 App 沒有開 App Sandbox，因為需要執行 `arp`、`lsof` 與使用 ICMP socket。第一次掃描時 macOS 會詢問「區域網路」存取權限，請允許。
 
@@ -72,7 +93,14 @@ swift test
 3. 在 `Sources/NetScanner/SettingsView.swift` 的 `languages` 加上一項
 4. 在 `Tests/ScannerCoreTests/ScannerCoreTests.swift` 的 `translationsHaveSameKeys` 加上語言代碼，執行 `swift test` 確認沒有漏翻
 
-## 從 Release 下載的 App 打不開？
+## 從 Release 下載
+
+到 [Releases](https://github.com/huan5678/NetScanner/releases) 依你的 Mac 下載對應的檔案（Apple 選單 → 關於這台 Mac，看「晶片」或「處理器」）：
+
+- Apple M 系列晶片：`NetScanner-v<版本>-arm64.zip`
+- Intel 處理器：`NetScanner-v<版本>-x86_64.zip`
+
+### 打不開？
 
 Release 的 App 只有 ad-hoc 簽章、沒有經過 Apple 公證，第一次開啟會被 Gatekeeper 擋下。在 Finder 對 App 按右鍵 →「打開」，或在終端機執行：
 
