@@ -316,12 +316,21 @@ public enum NetScan {
                 async let names: Void = forEachConcurrent(alive, limit: 32) { ip in
                     if let n = await hostName(ip) { await state.setName(ip, n) }
                 }
+                // UDP 探測是阻塞式 socket，跑在 GCD 執行緒上，所以並行數壓低
+                let udpPairs = alive.flatMap { ip in udpPorts.map { (ip, $0) } }
+                async let udp: Void = forEachConcurrent(udpPairs, limit: 32) { ip, port in
+                    guard case .open(let banner) = await probeUDP(ip, port, timeout: timeout) else { return }
+                    await state.addPort(ip, OpenPort(port: port, transport: .udp, service: udpProbes[port]!.service, banner: banner))
+                    // NetBIOS 回應的是 Windows 電腦名稱，DNS 反查不到名字時拿來當名稱
+                    if port == 137, let banner { await state.setNameIfMissing(ip, banner) }
+                }
                 await forEachConcurrent(pairs, limit: concurrency) { ip, port in
                     if case .open(let banner) = await probe(IPv4.string(ip), port, timeout: timeout, grabBanner: true) {
                         await state.addPort(ip, OpenPort(port: port, service: serviceName(port), banner: banner))
                     }
                     await state.tick(of: pairs.count, from: 0.45, to: 1)
                 }
+                await udp
                 await names
                 cont.yield(.progress(1, Task.isCancelled ? String(localized: "已停止") : String(localized: "完成")))
                 cont.finish()
@@ -380,9 +389,14 @@ actor ScanState {
 
     func setName(_ ip: UInt32, _ name: String) { hosts[ip]?.name = name; emit(ip) }
 
+    func setNameIfMissing(_ ip: UInt32, _ name: String) {
+        guard hosts[ip] != nil, hosts[ip]?.name == nil else { return }
+        setName(ip, name)
+    }
+
     func addPort(_ ip: UInt32, _ p: OpenPort) {
         hosts[ip]?.ports.append(p)
-        hosts[ip]?.ports.sort { $0.port < $1.port }
+        hosts[ip]?.ports.sort { ($0.port, $0.transport.rawValue) < ($1.port, $1.transport.rawValue) }
         emit(ip)
     }
 

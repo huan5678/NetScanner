@@ -113,8 +113,8 @@ struct ContentView: View {
         let q = search.lowercased()
         return shownHosts.compactMap { h in
             let kids = h.ports.map { p in
-                Row(id: "\(h.ip)|\(h.mac ?? "")|\(p.port)",
-                    name: "\(p.port)  \(p.service)" + (p.banner.map { "  —  \($0)" } ?? ""))
+                Row(id: "\(h.ip)|\(h.mac ?? "")|\(p.id)",
+                    name: "\(p.port)/\(p.transport.rawValue)  \(p.service)" + (p.banner.map { "  —  \($0)" } ?? ""))
             }
             // 同一 IP 可能有兩筆最愛（舊 IP key 與新 MAC key），所以 id 同時含 IP 與 MAC
             let row = Row(id: "\(h.ip)|\(h.mac ?? "")", host: h, starred: favoriteKey(for: h) != nil,
@@ -261,7 +261,7 @@ struct ContentView: View {
         func q(_ s: String) -> String { "\"" + s.replacingOccurrences(of: "\"", with: "\"\"") + "\"" }
         var csv = "\u{FEFF}" + String(localized: "IP,名稱,MAC,製造商,開放 Port") + "\n"   // BOM 讓 Excel 正確顯示中文
         for h in shownHosts {
-            let ports = h.ports.map { "\($0.port)/\($0.service)" }.joined(separator: " ")
+            let ports = h.ports.map { "\($0.port)/\($0.transport.rawValue) \($0.service)" }.joined(separator: "; ")
             csv += [h.ip, h.name ?? "", h.mac ?? "", h.vendor ?? "", ports].map(q).joined(separator: ",") + "\n"
         }
         do { try csv.write(to: url, atomically: true, encoding: .utf8) } catch { self.error = error.localizedDescription }

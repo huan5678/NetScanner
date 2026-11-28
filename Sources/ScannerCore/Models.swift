@@ -1,10 +1,29 @@
 import Foundation
 
+public enum Transport: String, Hashable, Sendable, Codable { case tcp, udp }
+
 public struct OpenPort: Identifiable, Hashable, Sendable, Codable {
     public let port: UInt16
+    public let transport: Transport
     public let service: String
     public let banner: String?
-    public var id: UInt16 { port }
+    public var id: String { "\(transport.rawValue)/\(port)" }
+
+    public init(port: UInt16, transport: Transport = .tcp, service: String, banner: String?) {
+        self.port = port
+        self.transport = transport
+        self.service = service
+        self.banner = banner
+    }
+
+    /// 舊版存的「我的最愛」沒有 transport 欄位，當作 TCP
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        port = try c.decode(UInt16.self, forKey: .port)
+        transport = try c.decodeIfPresent(Transport.self, forKey: .transport) ?? .tcp
+        service = try c.decode(String.self, forKey: .service)
+        banner = try c.decodeIfPresent(String.self, forKey: .banner)
+    }
 }
 
 public struct ScanHost: Identifiable, Hashable, Sendable, Codable {

@@ -111,6 +111,88 @@ import Testing
     #expect(throws: KillError.protected) { try NetScan.terminate(pid: 1, force: false) }
 }
 
+@Test func buildsUDPProbePackets() {
+    // DNS：12 byte header（1 個問題）+ 根網域 + type NS + class IN
+    #expect(NetScan.dnsQuery(name: [], type: 2) == [0x4E, 0x53, 0x01, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 1])
+    let mdns = NetScan.dnsQuery(name: ["_services", "_dns-sd", "_udp", "local"], type: 12)
+    #expect(Array(mdns[12...]) == [9] + Array("_services".utf8) + [7] + Array("_dns-sd".utf8) + [4] + Array("_udp".utf8)
+        + [5] + Array("local".utf8) + [0, 0, 12, 0, 1])
+    // SNMP：外層 SEQUENCE 長度要等於剩下的位元組數
+    let snmp = NetScan.snmpGetSysDescr
+    #expect(snmp.count == 43 && Int(snmp[1]) == snmp.count - 2)
+    // NetBIOS：名稱 "*" 編碼成 "CK" + 15 組 "AA"
+    let nb = NetScan.netbiosStatusQuery
+    #expect(nb.count == 50 && String(decoding: nb[13..<45], as: UTF8.self) == "CK" + String(repeating: "AA", count: 15))
+    #expect(Array(nb[46...]) == [0x00, 0x21, 0x00, 0x01])
+}
+
+@Test func parsesUDPReplies() {
+    // SNMP 回應：最後一個 OCTET STRING 是 sysDescr（短格式與 0x81 長格式）
+    let desc = Array("HP ETHERNET MULTI-ENVIRONMENT".utf8)
+    #expect(NetScan.snmpString([0x30, 0x10, 0x04, 0x06] + Array("public".utf8) + [0x04, UInt8(desc.count)] + desc)
+        == "HP ETHERNET MULTI-ENVIRONMENT")
+    let long = [UInt8](repeating: UInt8(ascii: "x"), count: 130)
+    #expect(NetScan.snmpString([0x30, 0x00, 0x04, 0x81, 130] + long)?.count == 80)
+    #expect(NetScan.snmpString([0x30, 0x03, 0x02, 0x01, 0x00]) == nil)
+    // NetBIOS NBSTAT 回應：第 57 byte 起是第一個名稱（15 字元，空白補齊）
+    var nb = [UInt8](repeating: 0, count: 90)
+    nb[56] = 1
+    nb.replaceSubrange(57..<72, with: Array("PATRICK        ".utf8))
+    #expect(NetScan.netbiosName(nb) == "PATRICK")
+    #expect(NetScan.netbiosName([UInt8](repeating: 0, count: 40)) == nil)
+}
+
+@Test func oldFavoritesDecodeAsTCP() throws {
+    let json = #"[{"ipValue":3232235630,"ports":[{"port":443,"service":"HTTPS"}]}]"#
+    let hosts = try JSONDecoder().decode([ScanHost].self, from: Data(json.utf8))
+    #expect(hosts[0].ports[0].transport == .tcp && hosts[0].ports[0].id == "tcp/443")
+}
+
+@Test func exchangesUDPOnLocalhost() throws {
+    // 本機 UDP 回應器：收到什麼就回 "pong"
+    let fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
+    defer { close(fd) }
+    var addr = sockaddr_in()
+    addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+    addr.sin_family = sa_family_t(AF_INET)
+    addr.sin_addr = in_addr(s_addr: INADDR_LOOPBACK.bigEndian)
+    var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+    try withUnsafeMutablePointer(to: &addr) { p in
+        try p.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+            try #require(bind(fd, $0, len) == 0 && getsockname(fd, $0, &len) == 0)
+        }
+    }
+    let port = UInt16(bigEndian: addr.sin_port)
+    Thread.detachNewThread {
+        var buf = [UInt8](repeating: 0, count: 64), from = sockaddr(), fl = socklen_t(MemoryLayout<sockaddr>.size)
+        if recvfrom(fd, &buf, buf.count, 0, &from, &fl) > 0 { _ = sendto(fd, "pong", 4, 0, &from, fl) }
+    }
+    let lo = IPv4.parse("127.0.0.1")!
+    #expect(NetScan.udpExchange(lo, port, [1, 2, 3], timeout: 2) == .reply(Array("pong".utf8)))
+    // 沒人監聽的 UDP port：系統回 ICMP port unreachable → refused
+    #expect(NetScan.udpExchange(lo, 9, [1], timeout: 2) == .refused)
+}
+
+/// 實際對網路探測（預設略過）：NETSCAN_LIVE=1 swift test --filter liveUDP
+@Test(.enabled(if: ProcessInfo.processInfo.environment["NETSCAN_LIVE"] != nil))
+func liveUDP() async throws {
+    // 本機的 mDNSResponder 會回應 unicast mDNS 查詢
+    let mdns = await NetScan.probeUDP(IPv4.parse("127.0.0.1")!, 5353, timeout: 2)
+    print("mDNS 127.0.0.1:", mdns)
+    if let gw = ProcessInfo.processInfo.environment["NETSCAN_GATEWAY"], let ip = IPv4.parse(gw) {
+        for port in NetScan.udpPorts { print("\(gw) udp/\(port):", await NetScan.probeUDP(ip, port, timeout: 2)) }
+    }
+    if case .open = mdns {} else { Issue.record("mDNS 沒回應：\(mdns)") }
+
+    // 完整掃描流程：UDP 結果要出現在主機的 port 清單裡
+    var host: ScanHost?
+    for await e in NetScan.scan(ips: [IPv4.parse("127.0.0.1")!], ports: [1]) {
+        if case .host(let h) = e { host = h }
+    }
+    print("scan 127.0.0.1 ports:", host?.ports.map(\.id) ?? [])
+    #expect(host?.ports.contains { $0.transport == .udp && $0.port == 5353 && $0.service == "mDNS" } == true)
+}
+
 @Test func probesLocalhost() async throws {
     let listener = try NWListener(using: .tcp, on: .any)
     listener.newConnectionHandler = { c in

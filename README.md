@@ -11,7 +11,8 @@
 - **網段掃描**：支援 `192.168.0.5`、`192.168.0.90-110`、`10.0.0.1-10.0.0.50`、`192.168.0.0/24`，可用逗號、空白或換行一次輸入多段（單次上限 65,536 個位址）。
 - **找出在線主機**：ICMP ping（不需 root）＋ 常用 port 的 TCP 探測；有回 ARP 的主機即使擋 ping 也會列出。
 - **主機資訊**：名稱（DNS／mDNS 反查）、MAC 位址、製造商（IEEE OUI 對照表），隨機（私有）MAC 會特別標示。
-- **Port 掃描**：預設約 50 個常用 port，也可自訂（例如 `1-1024,3389`）；會抓服務 banner（例如 `SSH-2.0-OpenSSH`、HTTP 的 `Server:`）。
+- **TCP port 掃描**：預設約 50 個常用 port，也可自訂（例如 `1-1024,3389`）；會抓服務 banner（例如 `SSH-2.0-OpenSSH`、HTTP 的 `Server:`）。
+- **UDP port 掃描**：對 DNS（53）、NTP（123）、NetBIOS（137）、SNMP（161）、SSDP（1900）、mDNS（5353）送出各協定的查詢封包，有回應才列為開放。SNMP 會顯示裝置描述（sysDescr，community `public`）、SSDP 顯示 `Server:`，NetBIOS 回傳的 Windows 電腦名稱在查不到 DNS 名稱時會當作主機名稱。
 - **我的最愛**：主機加星號後會記住；以 MAC 位址辨識，DHCP 換了 IP 也對得上（沒有 MAC 時才用 IP）。
 - **本機連線**：用 `lsof` 列出本機哪些 port 在監聽、哪些連線正在使用；可選取一列結束佔用該 port 的程式。
 - **過濾與匯出**：即時過濾名稱、IP、廠商、服務；匯出 CSV（Excel 可直接開啟中文）。
@@ -76,7 +77,13 @@ App 沒有開 App Sandbox，因為需要執行 `arp`、`lsof` 與使用 ICMP soc
 swift test
 ```
 
-涵蓋網段／port 解析、ARP 與 `lsof` 輸出解析、廠商查詢、我的最愛的 key、結束程式、對本機的實際 TCP／ICMP 探測，以及各語言翻譯的 key 是否一致。
+涵蓋網段／port 解析、ARP 與 `lsof` 輸出解析、廠商查詢、我的最愛的 key、結束程式、UDP 探測封包與回應解析、對本機的實際 TCP／UDP／ICMP 探測，以及各語言翻譯的 key 是否一致。
+
+另有一個預設略過、會實際送出封包的 UDP 測試（本機 mDNS，以及可選的閘道器）：
+
+```bash
+NETSCAN_LIVE=1 NETSCAN_GATEWAY=192.168.1.1 swift test --filter liveUDP
+```
 
 ## 多語系
 
@@ -112,7 +119,7 @@ xattr -dr com.apple.quarantine /Applications/NetScanner.app
 
 - 請只掃描你擁有或已獲授權的網路。
 - 只能取得**同一個子網段**內主機的 MAC 位址與製造商。
-- 只掃 TCP，不掃 UDP。
+- UDP 只掃上面列出的 6 個 port，因為每個協定都需要專用的查詢封包。沒有回應的 UDP port 無法判斷是關閉還是被防火牆丟掉，一律不列出；回 ICMP「port unreachable」的視為關閉。
 - 「本機連線」只看得到目前使用者的程式；系統服務請在終端機執行 `sudo lsof -nP -i`。
 - 「結束程式」只會結束選取的那一個 PID（不像 `pkill` 會用名稱一次結束所有同名程式），且會先確認。
 
