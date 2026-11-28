@@ -15,7 +15,8 @@ import SwiftUI
         let setup: @MainActor () async -> Void
     }
 
-    static func runIfRequested(model: AppModel, selection: Binding<SidebarItem?>, showInspector: Binding<Bool>) async {
+    static func runIfRequested(model: AppModel, selection: Binding<SidebarItem?>, showInspector: Binding<Bool>,
+                               connecting: Binding<Bool>) async {
         let env = ProcessInfo.processInfo.environment
         guard let dir = env["NETSCAN_QA_DIR"] else { return }
         let out = URL(fileURLWithPath: dir)
@@ -30,7 +31,7 @@ import SwiftUI
         }
 
         var manifest: [[String: String]] = []
-        for sc in scenarios(model: model, selection: selection, showInspector: showInspector) {
+        for sc in scenarios(model: model, selection: selection, showInspector: showInspector, connecting: connecting) {
             if let only, !only.contains(sc.id) { continue }
             await sc.setup()
             try? await Task.sleep(for: .milliseconds(900))   // 等畫面與動畫穩定
@@ -52,7 +53,7 @@ import SwiftUI
     // MARK: 情景
 
     private static func scenarios(model: AppModel, selection: Binding<SidebarItem?>,
-                                  showInspector: Binding<Bool>) -> [Scenario] {
+                                  showInspector: Binding<Bool>, connecting: Binding<Bool>) -> [Scenario] {
         func waitScan() async { while model.scanTask != nil { try? await Task.sleep(for: .milliseconds(100)) } }
         var key: String { model.sortedHosts.first.map(\.favoriteKey) ?? "ip:127.0.0.1" }
         var session: HostSession { model.session(for: key) }
@@ -187,12 +188,32 @@ import SwiftUI
                 let names = ["SNMPv2-SMI", "SNMPv2-TC", "SNMPv2-CONF", "SNMPv2-MIB", "IF-MIB", "IANAifType-MIB", "HOST-RESOURCES-MIB"]
                 MIBLibrary.shared.importURLs(names.map { dir.appendingPathComponent("\($0).txt") })
                 while MIBLibrary.shared.loading || MIBLibrary.shared.index.isEmpty { try? await Task.sleep(for: .milliseconds(100)) }
+                // 再匯入一次資料夾裡已經有的同一個檔案：檔案不能因此不見
+                let lib = MIBLibrary.shared
+                let before = lib.index.modules.count
+                lib.importURLs([lib.folder.appendingPathComponent("IF-MIB.txt")])
+                try? await Task.sleep(for: .milliseconds(300))
+                while lib.loading { try? await Task.sleep(for: .milliseconds(100)) }
+                print("QA mib reimport before=\(before) after=\(lib.index.modules.count) ifmib=\(FileManager.default.fileExists(atPath: lib.folder.appendingPathComponent("IF-MIB.txt").path)) error=\(lib.error ?? "-")")
                 session.snmp.rootText = "1.3.6.1.2.1.2.2.1.8"   // ifOperStatus
                 session.step = .snmp
                 session.perform { await session.snmp.run(ip: "127.0.0.1", account: key) }
                 await waitSession()
                 NotificationCenter.default.post(name: QARunner.selectFirstSNMPRow, object: nil)
                 try? await Task.sleep(for: .milliseconds(300))
+            },
+            Scenario(id: "13d-connect-sheet", title: "直接連線到主機",
+                     expect: "「直接連線到主機」視窗：輸入 IP、選要先打開的工具（Port｜SNMP｜Modbus）；IP 格式不對時紅字提示、「開啟」不能按。") {
+                connecting.wrappedValue = true
+            },
+            Scenario(id: "13e-manual-host", title: "手動輸入的主機",
+                     expect: "沒掃描過的 192.0.2.10 出現在左側主機清單，主機頁直接切在 SNMP；提示「沒偵測到 161/udp，仍可執行」，可以直接按「開始 Walk」。") {
+                connecting.wrappedValue = false
+                try? await Task.sleep(for: .milliseconds(400))
+                if let k = try? model.openManualHost("192.0.2.10") {
+                    model.session(for: k).step = .snmp
+                    selection.wrappedValue = .host(k)
+                }
             },
             Scenario(id: "14-favorites", title: "我的最愛",
                      expect: "卡片顯示名稱、在線狀態、IP 與 port；左側這台只出現在「我的最愛」區，不會在「主機」區重複；工具列是「↻ 重掃最愛」。") {

@@ -45,10 +45,19 @@ import SwiftUI
     func importURLs(_ urls: [URL]) {
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let fm = FileManager.default
             for url in urls {
                 let dest = folder.appendingPathComponent(url.lastPathComponent)
-                if FileManager.default.fileExists(atPath: dest.path) { try FileManager.default.removeItem(at: dest) }
-                try FileManager.default.copyItem(at: url, to: dest)
+                // 選到的就是資料夾裡那個檔案：已經匯入過，不要先刪再複製（會把它弄丟）
+                if url.resolvingSymlinksInPath().standardizedFileURL == dest.resolvingSymlinksInPath().standardizedFileURL { continue }
+                // 先複製成暫存檔，成功後才取代舊檔；複製失敗時舊檔還在
+                let tmp = folder.appendingPathComponent(".import-\(UUID().uuidString)")
+                try fm.copyItem(at: url, to: tmp)
+                if fm.fileExists(atPath: dest.path) {
+                    _ = try fm.replaceItemAt(dest, withItemAt: tmp)
+                } else {
+                    try fm.moveItem(at: tmp, to: dest)
+                }
             }
             error = nil
         } catch {
@@ -58,7 +67,12 @@ import SwiftUI
     }
 
     func remove(_ module: MIBIndex.Module) {
-        try? FileManager.default.trashItem(at: folder.appendingPathComponent(module.file), resultingItemURL: nil)
+        do {
+            try FileManager.default.trashItem(at: folder.appendingPathComponent(module.file), resultingItemURL: nil)
+            error = nil
+        } catch {
+            self.error = error.localizedDescription
+        }
         Task { await reload() }
     }
 }

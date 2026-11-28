@@ -91,13 +91,15 @@ enum StepState: Equatable {
 
     var busy: Bool { task != nil }
 
-    /// 同一台主機一次只做一件事
-    func perform(_ op: @escaping @MainActor () async -> Void) {
-        guard task == nil else { return }
+    /// 同一台主機一次只做一件事；已經在跑就不接受，回傳 false 讓呼叫端提示
+    @discardableResult
+    func perform(_ op: @escaping @MainActor () async -> Void) -> Bool {
+        guard task == nil else { return false }
         task = Task {
             await op()
             task = nil
         }
+        return true
     }
 
     func stop() { task?.cancel() }
@@ -113,7 +115,7 @@ struct WalkRow: Identifiable {
 
 @Observable @MainActor final class SNMPStep {
     var creds = SNMPCredentials()
-    var rootText = "1.3.6.1.2.1.1"   // system
+    var rootText = "1.3.6.1.2.1"   // mib-2（規格的預設值）
     var remember = true
     var rows: [WalkRow] = []
     var state = StepState.idle
@@ -171,8 +173,16 @@ struct WalkRow: Identifiable {
             if Task.isCancelled { state = .failed(String(localized: "已停止")); return }
             state = .done(String(localized: "\(n) 筆 · \(elapsed(since: start))"))
             if remember, n > 0 {
-                try? store.save(creds, account: account)
-                savedInKeychain = true
+                do {
+                    // 在背景存：macOS 可能跳出鑰匙圈存取詢問，在主執行緒存會讓整個視窗卡到使用者回應
+                    let store = store
+                    try await Task.detached { try store.save(creds, account: account) }.value
+                    savedInKeychain = true
+                } catch {
+                    // 存不進去就照實說，不要讓設定欄寫「已存在鑰匙圈」
+                    savedInKeychain = false
+                    state = .done(String(localized: "\(n) 筆 · \(elapsed(since: start)) · 沒能存進鑰匙圈：\(error.localizedDescription)"))
+                }
             }
         } catch {
             rows += buffer
@@ -331,7 +341,12 @@ struct HostPageView: View {
                        presenting: s.modbus.pendingWrite) { w in
                     // 預設按鈕（Return）是「取消」，避免一個 Enter 就寫進設備
                     Button("取消", role: .cancel) {}.keyboardShortcut(.defaultAction)
-                    Button("寫入", role: .destructive) { s.perform { await s.modbus.write(ip: h.ip, w) } }
+                    Button("寫入", role: .destructive) {
+                        // 同一台主機一次只做一件事：正在讀取或掃描時不能偷偷丟掉這次寫入
+                        if !s.perform({ await s.modbus.write(ip: h.ip, w) }) {
+                            s.modbus.state = .failed(String(localized: "正在執行其他動作，這次寫入沒有送出。等它完成（或按「停止」）後再寫一次。"))
+                        }
+                    }
                 } message: { w in
                     Text("\(h.ip) unit \(String(s.modbus.unit))：\(w.target.rawValue) 位址 \(String(w.address))～\(String(w.address + w.values.count - 1))，共 \(w.values.count) 個值：\(w.values.prefix(20).map(String.init).joined(separator: ", "))\(w.values.count > 20 ? "…" : "")")
                 }
@@ -481,11 +496,16 @@ struct PageBar: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Text(total == 0 ? String(localized: "沒有資料")
-                 : String(localized: "第 \(page * pageSize + 1)–\(min(total, (page + 1) * pageSize)) 筆，共 \(total) 筆"))
-                .font(.callout).foregroundStyle(.secondary).monospacedDigit()
-                .lineLimit(1)
-                .layoutPriority(-1)   // 空間不夠時先截這段，翻頁按鈕保持完整
+            // 空間夠就寫完整，不夠改短版，再不夠就不顯示；翻頁按鈕保持完整
+            ViewThatFits(in: .horizontal) {
+                Text(total == 0 ? String(localized: "沒有資料")
+                     : String(localized: "第 \(page * pageSize + 1)–\(min(total, (page + 1) * pageSize)) 筆，共 \(total) 筆"))
+                Text(total == 0 ? String(localized: "沒有資料") : String(localized: "共 \(total) 筆"))
+                Color.clear.frame(width: 0, height: 0)
+            }
+            .font(.callout).foregroundStyle(.secondary).monospacedDigit()
+            .lineLimit(1)
+            .layoutPriority(-1)
             Spacer(minLength: 4)
             Picker("每頁", selection: $pageSize) {
                 ForEach(pageSizes, id: \.self) { Text("\($0) 筆").tag($0) }

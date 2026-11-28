@@ -37,7 +37,23 @@ if [ -f Icon/icon-1024.png ]; then
   iconutil -c icns "$SET" -o "$APP/Contents/Resources/AppIcon.icns"
 fi
 if [ -f Resources/oui.txt ]; then cp Resources/oui.txt "$APP/Contents/Resources/"; else echo "提示：沒有 Resources/oui.txt，製造商欄會是空的（執行 ./fetch-oui.sh）"; fi
-codesign --force --sign - "$APP"
+# 簽章：有固定的簽章身分就用它（環境變數 SIGN_IDENTITY 可指定）。
+# 同一個身分簽出來的版本，macOS 會當成同一個 App，區域網路權限、鑰匙圈存取不用每次重新允許；
+# 沒有的話退回臨時簽章（ad-hoc），每次重新打包後可能要重新允許。scripts/make-signing-cert.sh 可建立本機用的簽章。
+IDENTITY="${SIGN_IDENTITY:-}"
+if [ -z "$IDENTITY" ]; then
+  for prefix in "Developer ID Application" "Apple Development" "NetScanner Local Signing"; do
+    IDENTITY=$(security find-identity -v -p codesigning | awk -F'"' -v p="$prefix" 'index($2, p) == 1 { print $2; exit }')
+    [ -n "$IDENTITY" ] && break
+  done
+fi
+if [ -n "$IDENTITY" ]; then
+  codesign --force --sign "$IDENTITY" "$APP"
+  echo "簽章：$IDENTITY"
+else
+  codesign --force --sign - "$APP"
+  echo "提示：沒有固定的簽章身分，改用臨時簽章；重新打包後 macOS 可能要重新允許區域網路與鑰匙圈（執行 scripts/make-signing-cert.sh 可建立）"
+fi
 echo "完成：$APP（$(lipo -archs "$APP/Contents/MacOS/NetScanner")）"
 
 VERSION=$(plutil -extract CFBundleShortVersionString raw Info.plist)
