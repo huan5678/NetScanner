@@ -48,7 +48,7 @@ open build/NetScanner.app
 ### `build-app.sh`
 
 ```bash
-./build-app.sh [universal|arm64|x86_64] [--zip]
+./build-app.sh [universal|arm64|x86_64] [--zip] [--dmg]
 ```
 
 | 參數 | 說明 |
@@ -57,6 +57,7 @@ open build/NetScanner.app
 | `arm64` | 只給 Apple Silicon（M 系列）Mac |
 | `x86_64` | 只給 Intel Mac |
 | `--zip` | 另外壓成 zip，版本取自 `Info.plist`：`NetScanner-v<版本>-AppleSilicon-M-arm64.zip`、`NetScanner-v<版本>-Intel-x86_64.zip`（universal 為 `-Universal.zip`） |
+| `--dmg` | 另外做成 DMG（檔名規則同 zip，副檔名 `.dmg`）：裡面是 App 與「應用程式」資料夾捷徑，打開後拖過去就安裝 |
 
 流程：
 
@@ -64,13 +65,13 @@ open build/NetScanner.app
 2. 組出 `build/NetScanner.app`：放入執行檔、`Info.plist`、各語言的 `*.lproj`、`oui.txt`（若存在）
 3. 由 `Icon/icon-1024.png` 產生 `AppIcon.icns`
 4. 以 ad-hoc 簽章（`codesign --sign -`）
-5. 加了 `--zip` 時壓成 zip
+5. 加了 `--zip` 時壓成 zip、加了 `--dmg` 時做成 DMG
 
 產生 Release 用的兩個壓縮檔：
 
 ```bash
-./build-app.sh arm64 --zip
-./build-app.sh x86_64 --zip
+./build-app.sh arm64 --zip --dmg
+./build-app.sh x86_64 --zip --dmg
 ```
 
 App 沒有開 App Sandbox，因為需要執行 `arp`、`lsof` 與使用 ICMP socket。第一次掃描時 macOS 會詢問「區域網路」存取權限，請允許。
