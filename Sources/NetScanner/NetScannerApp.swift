@@ -100,6 +100,19 @@ enum SidebarItem: Hashable {
     var sortedHosts: [ScanHost] { hosts.values.sorted { $0.ipValue < $1.ipValue } }
     var openPortCount: Int { hosts.values.reduce(0) { $0 + $1.ports.count } }
 
+    /// 手動輸入的主機（沒掃描過也能直接做 SNMP、Modbus）；重新掃描網段時保留
+    private(set) var manualIPs: Set<UInt32> = []
+
+    /// 直接連到一台主機：加進主機清單，回傳打開主機頁用的 key
+    func openManualHost(_ text: String) throws -> String {
+        guard let ip = IPv4.parse(text.trimmingCharacters(in: .whitespaces)) else {
+            throw ScanError.badRange(text)
+        }
+        manualIPs.insert(ip)
+        if hosts[ip] == nil { hosts[ip] = ScanHost(ipValue: ip) }
+        return hosts[ip]!.favoriteKey
+    }
+
     /// 先找這次掃描的結果（MAC 或 IP 對上都算），找不到才用最愛裡存的上次資料
     func host(for key: String) -> ScanHost? {
         hosts.values.first { $0.favoriteKey == key || "ip:\($0.ip)" == key } ?? favorites[key]
@@ -169,7 +182,7 @@ enum SidebarItem: Hashable {
         let ports = try NetScan.parsePorts(portsText)
         error = nil
         arpUnavailable = false
-        hosts = [:]
+        hosts = Dictionary(uniqueKeysWithValues: manualIPs.map { ($0, hosts[$0] ?? ScanHost(ipValue: $0)) })
         progress = 0
         hasScanned = true
         scanTask = Task {
@@ -230,6 +243,7 @@ struct ContentView: View {
     @State private var search = ""
     @State private var showInspector = true
     @State private var inspectorShown = true
+    @State private var connecting = false
     @State private var columns = NavigationSplitViewVisibility.all
     @State private var localRefresh = 0
     @State private var local = LocalModel()
@@ -255,9 +269,12 @@ struct ContentView: View {
         .navigationSubtitle(subtitle)
         .frame(minWidth: 1000, minHeight: 600)
         .focusedSceneValue(\.scanCommands, commands)
+        .sheet(isPresented: $connecting) {
+            ConnectHostSheet(model: model) { key in selection = .host(key) }
+        }
         #if QA
         .onChange(of: columns) { QARunner.sidebarChanges += 1 }
-        .task { await QARunner.runIfRequested(model: model, selection: $selection, showInspector: $showInspector) }
+        .task { await QARunner.runIfRequested(model: model, selection: $selection, showInspector: $showInspector, connecting: $connecting) }
         #endif
         .onChange(of: focus) { RomanInput.update() }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in RomanInput.update() }
@@ -267,7 +284,7 @@ struct ContentView: View {
 
     @ViewBuilder private var detail: some View {
         switch selection ?? .all {
-        case .all: AllHostsView(model: model, search: search, focus: $focus) { selection = .host($0) }
+        case .all: AllHostsView(model: model, search: search, focus: $focus, connect: { connecting = true }) { selection = .host($0) }
         case .favorites: FavoritesView(model: model, search: search) { selection = .host($0) }
         case .local: LocalConnectionsView(model: local, search: search, refreshToken: localRefresh)
         case .host(let key): HostPageView(model: model, key: key, search: search, showInspector: $showInspector).id(key)
@@ -321,7 +338,8 @@ struct ContentView: View {
             selectStep: { session?.step = $0 },
             toggleFavorite: { if let host { model.toggleFavorite(host) } },
             toggleInspector: { showInspector.toggle() },
-            exportCSV: { model.exportCSV(model.sortedHosts) })
+            exportCSV: { model.exportCSV(model.sortedHosts) },
+            connect: { connecting = true })
     }
 
     /// 工具列的主要動作：我的最愛是「重掃最愛」；掃描網段在「所有主機」頁上方，主機頁的執行鈕在工具切換旁
@@ -430,6 +448,7 @@ struct SidebarView: View {
 struct ScanBar: View {
     @Bindable var model: AppModel
     var focus: FocusState<InputField?>.Binding
+    let connect: () -> Void
     /// 停止打字一下子才檢查，不會打一個字就跳錯
     @State private var checked = (range: "", ports: "")
 
@@ -454,6 +473,8 @@ struct ScanBar: View {
                 .buttonStyle(.borderedProminent)
                 .animation(.easeOut(duration: 0.2), value: model.scanTask == nil)
                 .help("掃描這個網段（⌘R）")
+                Button("直接連線…", action: connect)
+                    .help("不用掃描，輸入一台主機的 IP 直接做 SNMP Walk 或 Modbus（⌘K）")
             }
             .labelsHidden()
             .textFieldStyle(.roundedBorder)
@@ -537,6 +558,7 @@ struct AllHostsView: View {
     @Bindable var model: AppModel
     let search: String
     var focus: FocusState<InputField?>.Binding
+    let connect: () -> Void
     let open: (String) -> Void
     @State private var filter = Filter.all
     @State private var selection: ScanHost.ID?
@@ -563,7 +585,7 @@ struct AllHostsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ScanBar(model: model, focus: focus)
+            ScanBar(model: model, focus: focus, connect: connect)
             if model.arpUnavailable { LocalNetworkBanner(rescan: model.startScan) }
             Divider()
             if model.hosts.isEmpty && model.scanTask == nil {
@@ -733,5 +755,50 @@ struct LocalNetworkBanner: View {
         .background(RoundedRectangle(cornerRadius: 8).fill(Color.orange.opacity(0.12)))
         .padding(.horizontal, 10)
         .padding(.bottom, 8)
+    }
+}
+
+/// 直接連線：輸入一台主機的 IP，不用先掃描，打開主機頁並切到要用的工具
+struct ConnectHostSheet: View {
+    let model: AppModel
+    let open: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var ip = ""
+    @State private var tool = HostSession.Step.snmp
+
+    private var valid: Bool { IPv4.parse(ip.trimmingCharacters(in: .whitespaces)) != nil }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("直接連線到主機").font(.headline)
+            Text("不用先掃描，輸入 IP 就能對這台做 SNMP Walk 或 Modbus。").font(.callout).foregroundStyle(.secondary)
+            Form {
+                TextField("IP 位址", text: $ip, prompt: Text(verbatim: "192.168.1.50"))
+                Picker("先打開", selection: $tool) {
+                    ForEach(HostSession.Step.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+            }
+            if !ip.isEmpty && !valid {
+                Text("請輸入一個 IPv4 位址，例如 192.168.1.50").font(.callout).foregroundStyle(.red)
+            }
+            HStack {
+                Spacer()
+                Button("取消", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("開啟") { submit() }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!valid)
+            }
+        }
+        .padding(20)
+        .frame(width: 420)
+        .onSubmit(submit)
+    }
+
+    private func submit() {
+        guard valid, let key = try? model.openManualHost(ip) else { return }
+        model.session(for: key).step = tool
+        dismiss()
+        open(key)
     }
 }

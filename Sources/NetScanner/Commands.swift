@@ -17,6 +17,7 @@ struct ScanCommands {
     let toggleFavorite: () -> Void
     let toggleInspector: () -> Void
     let exportCSV: () -> Void
+    let connect: () -> Void
 
     var onHost: Bool { if case .host = page { true } else { false } }
 }
@@ -44,6 +45,9 @@ struct AppCommands: Commands {
                     .keyboardShortcut("r")
                     .disabled(c == nil || c?.scanning == true)
             }
+            Button("直接連線到主機…") { c?.connect() }
+                .keyboardShortcut("k")
+                .disabled(c == nil)
             Button("重掃我的最愛") { c?.rescanFavorites() }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
                 .disabled(c?.hasFavorites != true || c?.scanning == true)

@@ -309,3 +309,17 @@
 "NetScanner 可能沒有「區域網路」權限。請到「系統設定 › 隱私權與安全性 › 區域網路」打開 NetScanner，再重新掃描。每次重新編譯安裝新版本後，可能需要重新打開一次。" = "NetScanner may not have Local Network access. Turn on NetScanner in System Settings › Privacy & Security › Local Network, then scan again. After installing a new build you may need to turn it on again.";
 "打開區域網路設定" = "Open Local Network Settings";
 "重新掃描" = "Scan Again";
+
+/* Connect to host, review fixes */
+"IP 位址" = "IP Address";
+"%lld 筆 · %@ · 沒能存進鑰匙圈：%@" = "%lld entries · %@ · Couldn't save to Keychain: %@";
+"不用先掃描，輸入 IP 就能對這台做 SNMP Walk 或 Modbus。" = "No scan needed: enter an IP to run SNMP Walk or Modbus on that host.";
+"不用掃描，輸入一台主機的 IP 直接做 SNMP Walk 或 Modbus（⌘K）" = "Skip the scan and enter a host's IP to run SNMP Walk or Modbus directly (⌘K)";
+"先打開" = "Open With";
+"正在執行其他動作，這次寫入沒有送出。等它完成（或按「停止」）後再寫一次。" = "Another action is running, so this write was not sent. Wait for it to finish (or click Stop), then write again.";
+"直接連線…" = "Connect…";
+"直接連線到主機" = "Connect to Host";
+"直接連線到主機…" = "Connect to Host…";
+"請輸入一個 IPv4 位址，例如 192.168.1.50" = "Enter an IPv4 address, e.g. 192.168.1.50";
+"開啟" = "Open";
+"共 %lld 筆" = "%lld total";

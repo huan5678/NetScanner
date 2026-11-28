@@ -40,6 +40,11 @@ public struct ScanHost: Identifiable, Hashable, Sendable, Codable {
     public var favoriteKey: String { mac ?? "ip:\(ip)" }
 }
 
+extension ScanHost {
+    /// 只知道 IP 的主機（例如手動輸入）；放在 extension 裡才保留編譯器產生的完整初始化方法
+    public init(ipValue: UInt32) { self.init(ipValue: ipValue, name: nil, mac: nil, vendor: nil, ports: []) }
+}
+
 public enum ScanEvent: Sendable {
     case host(ScanHost)                 // 新增或更新（同 ipValue 覆蓋）
     case progress(Double, String)   // 0...1, 目前階段
