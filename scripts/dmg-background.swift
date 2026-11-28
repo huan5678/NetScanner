@@ -22,23 +22,31 @@ NSGradient(starting: NSColor(calibratedRed: 0.96, green: 0.98, blue: 0.99, alpha
            ending: NSColor(calibratedRed: 0.88, green: 0.94, blue: 0.97, alpha: 1))!
     .draw(in: NSRect(origin: .zero, size: size), angle: -90)
 
-// 箭頭：從 App 右側指向捷徑左側（Finder 座標原點在左上，這裡原點在左下，所以 y = 380 - 170）
-let y: CGFloat = size.height - 170
+// 箭頭：從 App 右側往上拋一道弧線，落在「應用程式」資料夾正上方，箭頭朝下
+// 下面的座標以 Finder 為準（原點在左上）；畫的時候換成原點在左下
+func pt(_ x: CGFloat, _ y: CGFloat) -> NSPoint { NSPoint(x: x, y: size.height - y) }
 let accent = NSColor(calibratedRed: 0.13, green: 0.55, blue: 0.72, alpha: 1)
 accent.setStroke()
 accent.setFill()
-let shaft = NSBezierPath()
-shaft.move(to: NSPoint(x: 225, y: y))
-shaft.line(to: NSPoint(x: 360, y: y))
-shaft.lineWidth = 6
-shaft.lineCapStyle = .round
-let dash: [CGFloat] = [2, 14]
-shaft.setLineDash(dash, count: 2, phase: 0)
-shaft.stroke()
+let start = pt(222, 160), c1 = pt(226, 22), c2 = pt(452, 4), end = pt(450, 100)
+let arc = NSBezierPath()
+arc.move(to: start)
+arc.curve(to: end, controlPoint1: c1, controlPoint2: c2)
+arc.lineWidth = 5
+arc.lineCapStyle = .round
+let dash: [CGFloat] = [12, 11]
+arc.setLineDash(dash, count: 2, phase: 0)
+arc.stroke()
+// 箭頭頭部：沿著曲線最後一段的方向（c2 → end）
+let dx = end.x - c2.x, dy = end.y - c2.y
+let len = (dx * dx + dy * dy).squareRoot()
+let ux = dx / len, uy = dy / len
+let tip = NSPoint(x: end.x + ux * 14, y: end.y + uy * 14)
+let back = NSPoint(x: end.x - ux * 6, y: end.y - uy * 6)
 let head = NSBezierPath()
-head.move(to: NSPoint(x: 382, y: y))
-head.line(to: NSPoint(x: 356, y: y + 16))
-head.line(to: NSPoint(x: 356, y: y - 16))
+head.move(to: tip)
+head.line(to: NSPoint(x: back.x - uy * 13, y: back.y + ux * 13))
+head.line(to: NSPoint(x: back.x + uy * 13, y: back.y - ux * 13))
 head.close()
 head.fill()
 
