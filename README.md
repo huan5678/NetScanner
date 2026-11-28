@@ -12,6 +12,8 @@
 - **找出在線主機**：ICMP ping（不需 root）＋ 常用 port 的 TCP 探測；有回 ARP 的主機即使擋 ping 也會列出。
 - **主機資訊**：名稱（DNS／mDNS 反查）、MAC 位址、製造商（IEEE OUI 對照表），隨機（私有）MAC 會特別標示。
 - **TCP port 掃描**：預設約 50 個常用 port，也可自訂（例如 `1-1024,3389`）；會抓服務 banner（例如 `SSH-2.0-OpenSSH`、HTTP 的 `Server:`）。
+- **SNMP Walk**：對主機按右鍵（或選單「工具」）開啟。支援 v1、v2c、v3；v3 驗證可選 MD5、SHA-1、SHA-256、SHA-512，加密可選 DES、AES-128。可從任意 OID 開始走訪，顯示名稱（常用 MIB-II）、型別與值，可過濾、匯出 CSV；每台主機的 community／v3 帳密存在 macOS 鑰匙圈（Keychain）。
+- **Modbus TCP**：掃描時對 502 port 讀取裝置識別（廠商、型號、版本）。對主機按右鍵開啟 Modbus 工具：讀取 coils／discrete inputs／holding／input registers（UInt16、Int16、Hex、UInt32、Int32、Float32，32 位元可切換 word 順序）、寫入 coil 與 holding register（需先勾選確認，再經對話框確認，寫完自動讀回）、依你輸入的範圍掃描 unit ID、裝置識別。
 - **UDP port 掃描**：對 DNS（53）、NTP（123）、NetBIOS（137）、SNMP（161）、SSDP（1900）、mDNS（5353）送出各協定的查詢封包，有回應才列為開放。SNMP 會顯示裝置描述（sysDescr，community `public`）、SSDP 顯示 `Server:`，NetBIOS 回傳的 Windows 電腦名稱在查不到 DNS 名稱時會當作主機名稱。
 - **我的最愛**：主機加星號後會記住；以 MAC 位址辨識，DHCP 換了 IP 也對得上（沒有 MAC 時才用 IP）。
 - **本機連線**：用 `lsof` 列出本機哪些 port 在監聽、哪些連線正在使用；可選取一列結束佔用該 port 的程式。
@@ -79,10 +81,13 @@ swift test
 
 涵蓋網段／port 解析、ARP 與 `lsof` 輸出解析、廠商查詢、我的最愛的 key、結束程式、UDP 探測封包與回應解析、對本機的實際 TCP／UDP／ICMP 探測，以及各語言翻譯的 key 是否一致。
 
-另有一個預設略過、會實際送出封包的 UDP 測試（本機 mDNS，以及可選的閘道器）：
+SNMP 測試會自動用 macOS 內建的 `snmpd` 在隨機 port 起一個測試 agent，實際驗證 v1／v2c／v3（MD5+DES、SHA+AES、只有驗證）與錯誤密碼的處理；Modbus 測試用程式內的假伺服器驗證讀寫、例外、裝置識別與 unit ID 探測。
+
+另有幾個預設略過、會實際送出封包的測試：
 
 ```bash
-NETSCAN_LIVE=1 NETSCAN_GATEWAY=192.168.1.1 swift test --filter liveUDP
+NETSCAN_LIVE=1 NETSCAN_GATEWAY=192.168.1.1 swift test --filter liveUDP   # UDP：本機 mDNS 與閘道器
+NETSCAN_MODBUS=192.168.1.50:502 swift test --filter liveModbus           # Modbus：唯讀，不會寫入
 ```
 
 ## 多語系
@@ -117,6 +122,10 @@ xattr -dr com.apple.quarantine /Applications/NetScanner.app
 
 ## 注意事項
 
+- **Modbus 寫入會直接改變設備狀態**（可能啟動或停止機器）。只對你負責且確認過位址意義的設備寫入；寫入前程式會要求勾選確認並再顯示一次要寫入的內容。
+- 掃描 unit ID 時每個請求之間間隔 50 ms，沒回應的 unit 會等到逾時（2 秒），範圍大時會花一些時間。
+- SNMP 的帳密存在登入鑰匙圈。App 更新後（簽章改變）第一次讀取時，macOS 會詢問是否允許 NetScanner 存取，選「永遠允許」即可。
+
 - 請只掃描你擁有或已獲授權的網路。
 - 只能取得**同一個子網段**內主機的 MAC 位址與製造商。
 - UDP 只掃上面列出的 6 個 port，因為每個協定都需要專用的查詢封包。沒有回應的 UDP port 無法判斷是關閉還是被防火牆丟掉，一律不列出；回 ICMP「port unreachable」的視為關閉。
@@ -130,6 +139,11 @@ Sources/ScannerCore/     掃描核心（無 UI，可單元測試）
   NetScan.swift          網段解析、ping、TCP 探測、ARP、DNS、掃描流程
   LocalSockets.swift     lsof 解析、結束程式
   Models.swift           資料結構、廠商查詢
+  UDPProbe.swift         UDP 探測（DNS、NTP、NetBIOS、SNMP、SSDP、mDNS）
+  BER.swift              ASN.1 BER 編碼／解碼、OID
+  SNMP.swift             SNMP v1/v2c/v3（USM 驗證與加密）、walk
+  CredentialStore.swift  Keychain 存取
+  Modbus.swift           Modbus TCP 讀寫、裝置識別、數值格式
 Sources/NetScanner/      SwiftUI App
 Resources/*.lproj        翻譯檔
 Icon/icon-1024.png       App 圖示原圖

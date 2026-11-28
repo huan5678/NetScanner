@@ -9,6 +9,14 @@ struct NetScannerApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
     var body: some Scene {
         WindowGroup("NetScanner") { ContentView() }
+            .commands {
+                CommandMenu("工具") {
+                    OpenToolButton(id: "snmp", title: "SNMP Walk…").keyboardShortcut("1", modifiers: [.command, .shift])
+                    OpenToolButton(id: "modbus", title: "Modbus…").keyboardShortcut("2", modifiers: [.command, .shift])
+                }
+            }
+        WindowGroup("SNMP Walk", id: "snmp", for: ToolTarget.self) { $t in SNMPWalkView(target: t ?? ToolTarget()) }
+        WindowGroup("Modbus", id: "modbus", for: ToolTarget.self) { $t in ModbusView(target: t ?? ToolTarget()) }
         Settings { SettingsView() }
     }
 }
@@ -83,7 +91,16 @@ enum InputField { case range, ports }
 
 enum Tab: String, CaseIterable { case results = "結果", favorites = "我的最愛", local = "本機連線" }
 
+/// 選單「工具」：開一個空白的工具視窗（可自行輸入主機）
+struct OpenToolButton: View {
+    @Environment(\.openWindow) private var openWindow
+    let id: String
+    let title: LocalizedStringKey
+    var body: some View { Button(title) { openWindow(id: id, value: ToolTarget()) } }
+}
+
 struct ContentView: View {
+    @Environment(\.openWindow) private var openWindow
     @State private var tab = Tab.results
     @State private var range = NetScan.localSubnet() ?? "192.168.1.1-254"
     @State private var portsText = ""
@@ -194,6 +211,13 @@ struct ContentView: View {
                 TableColumn("製造商", value: \.vendor)
                 TableColumn("MAC 位址") { r in Text(r.mac).font(.body.monospaced()).textSelection(.enabled) }
                     .width(min: 140, ideal: 150)
+            }
+            .contextMenu(forSelectionType: Row.ID.self) { ids in
+                // port 子列也對應到所屬主機（id 以「IP|MAC」開頭）
+                if let id = ids.first, let h = shownHosts.first(where: { id.hasPrefix("\($0.ip)|\($0.mac ?? "")") }) {
+                    Button("SNMP Walk…") { openWindow(id: "snmp", value: ToolTarget(h)) }
+                    Button("Modbus…") { openWindow(id: "modbus", value: ToolTarget(h)) }
+                }
             }
 
             HStack {

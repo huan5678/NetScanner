@@ -12,7 +12,7 @@ public enum NetScan {
         5000: "UPnP/HTTP", 5432: "PostgreSQL", 5900: "VNC", 6379: "Redis", 7000: "AirPlay",
         8000: "HTTP-alt", 8008: "HTTP-alt", 8080: "HTTP-proxy", 8443: "HTTPS-alt", 8888: "HTTP-alt",
         9000: "HTTP-alt", 9100: "Printer (JetDirect)", 27017: "MongoDB", 32400: "Plex",
-        49152: "UPnP", 62078: "iPhone Sync",
+        49152: "UPnP", 62078: "iPhone Sync", 502: "Modbus",
     ]
     public static let defaultPorts = services.keys.sorted()
     /// ping 不回的主機，用這幾個 port 再敲一次（RST 也算存活）
@@ -325,7 +325,8 @@ public enum NetScan {
                     if port == 137, let banner { await state.setNameIfMissing(ip, banner) }
                 }
                 await forEachConcurrent(pairs, limit: concurrency) { ip, port in
-                    if case .open(let banner) = await probe(IPv4.string(ip), port, timeout: timeout, grabBanner: true) {
+                    if case .open(var banner) = await probe(IPv4.string(ip), port, timeout: timeout, grabBanner: true) {
+                        if port == 502 { banner = await modbusBanner(ip, timeout: timeout + 1) ?? banner }   // 讀廠商／型號
                         await state.addPort(ip, OpenPort(port: port, service: serviceName(port), banner: banner))
                     }
                     await state.tick(of: pairs.count, from: 0.45, to: 1)
