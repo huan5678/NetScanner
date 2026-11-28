@@ -22,13 +22,13 @@ NSGradient(starting: NSColor(calibratedRed: 0.96, green: 0.98, blue: 0.99, alpha
            ending: NSColor(calibratedRed: 0.88, green: 0.94, blue: 0.97, alpha: 1))!
     .draw(in: NSRect(origin: .zero, size: size), angle: -90)
 
-// 箭頭：從 App 右側往上拋一道弧線，落在「應用程式」資料夾正上方，箭頭朝下
+// 箭頭：從 App 圖示正上方拋一道弧線，落在「應用程式」資料夾正上方，箭頭朝下
 // 下面的座標以 Finder 為準（原點在左上）；畫的時候換成原點在左下
 func pt(_ x: CGFloat, _ y: CGFloat) -> NSPoint { NSPoint(x: x, y: size.height - y) }
 let accent = NSColor(calibratedRed: 0.13, green: 0.55, blue: 0.72, alpha: 1)
 accent.setStroke()
 accent.setFill()
-let start = pt(222, 160), c1 = pt(226, 22), c2 = pt(452, 4), end = pt(450, 100)
+let start = pt(150, 108), c1 = pt(148, 4), c2 = pt(452, 4), end = pt(450, 100)
 let arc = NSBezierPath()
 arc.move(to: start)
 arc.curve(to: end, controlPoint1: c1, controlPoint2: c2)
