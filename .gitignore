@@ -3,3 +3,4 @@ build/
 Resources/oui.txt
 .DS_Store
 .swiftpm/
+.build-qa/

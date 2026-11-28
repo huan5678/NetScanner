@@ -43,6 +43,8 @@ public struct ScanHost: Identifiable, Hashable, Sendable, Codable {
 public enum ScanEvent: Sendable {
     case host(ScanHost)                 // 新增或更新（同 ipValue 覆蓋）
     case progress(Double, String)   // 0...1, 目前階段
+    /// ARP 表整個是空的：區域網路上至少會有路由器，空的通常代表 App 沒有「區域網路」權限，讀不到 MAC
+    case arpUnavailable
 }
 
 public enum ProbeResult: Sendable, Equatable {

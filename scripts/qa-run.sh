@@ -1,0 +1,66 @@
+#!/bin/bash
+# 自動跑過所有情景並截圖，給審查頁用。
+# 用 -DQA 另外編一份「NetScanner QA.app」（bundle id local.netscanner.qa），
+# 設定與最愛跟正式版分開，不會動到你平常用的資料。
+#
+# 用法：scripts/qa-run.sh            → 截圖放在 build/qa/shots/
+# 結果：每個情景一張 PNG，加上 manifest.json（情景標題與預期結果）
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+OUT="$PWD/build/qa/shots"
+APP="build/qa/NetScanner QA.app"
+
+swift build -c release --arch arm64 --build-path .build-qa -Xswiftc -DQA
+BIN="$(swift build -c release --arch arm64 --build-path .build-qa --show-bin-path)/NetScanner"
+
+rm -rf "$APP" "$OUT"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$OUT"
+cp "$BIN" "$APP/Contents/MacOS/"
+cp Info.plist "$APP/Contents/"
+plutil -replace CFBundleIdentifier -string local.netscanner.qa "$APP/Contents/Info.plist"
+plutil -replace CFBundleName -string "NetScanner QA" "$APP/Contents/Info.plist"
+cp -R Resources/*.lproj "$APP/Contents/Resources/"
+[ -f Resources/oui.txt ] && cp Resources/oui.txt "$APP/Contents/Resources/"
+codesign --force --sign - "$APP"
+
+# 每次都從乾淨的設定開始
+defaults delete local.netscanner.qa >/dev/null 2>&1 || true
+rm -rf "$HOME/Library/Application Support/local.netscanner.qa/MIBs"
+# 模擬舊版留下的欄寬（側邊欄 250＋內容 776，當時設定欄在內容區裡），驗證新版本不會被它擠壓左側邊欄
+defaults write local.netscanner.qa "NSSplitView Subview Frames SwiftUI.WindowGroup<NetScanner.ContentView>-1-AppWindow-1, SidebarNavigationSplitView" -array "0.000000, 0.000000, 250.000000, 688.000000, NO, NO" "251.000000, 0.000000, 776.000000, 688.000000, NO, NO"
+defaults write local.netscanner.qa "NSWindow Frame SwiftUI.WindowGroup<NetScanner.ContentView>-1-AppWindow-1" "114 135 1027 688 0 0 2048 1121 "
+
+# 本機測試用 SNMP agent（macOS 內建 snmpd），給「SNMP Walk 大量結果」情景用
+SNMP_DIR=$(mktemp -d)
+printf 'rocommunity public 127.0.0.1\n' > "$SNMP_DIR/snmpd.conf"
+/usr/sbin/snmpd -f -C -Lf /dev/null -c "$SNMP_DIR/snmpd.conf" udp:127.0.0.1:16161 &
+SNMPD_PID=$!
+trap 'kill $SNMPD_PID 2>/dev/null; rm -rf "$SNMP_DIR"' EXIT
+export NETSCAN_QA_SNMP_PORT=16161
+
+run() {   # run <語言> <檔名前綴> [只跑這些情景]
+  pkill -f "NetScanner QA.app/Contents/MacOS/NetScanner" 2>/dev/null || true
+  NETSCAN_QA_DIR="$OUT" NETSCAN_QA_PREFIX="$2" NETSCAN_QA_ONLY="${3:-}" \
+    "$APP/Contents/MacOS/NetScanner" -AppleLanguages "($1)" >"$OUT/${2}log.txt" 2>&1 &
+  local pid=$!
+  # 最多等 3 分鐘
+  for _ in $(seq 1 180); do kill -0 $pid 2>/dev/null || break; sleep 1; done
+  kill $pid 2>/dev/null || true
+}
+
+run zh-Hant "" "${QA_ONLY:-}"
+# 英文介面另外跑：QA_EN=1 scripts/qa-run.sh
+if [ -n "${QA_EN:-}" ]; then
+  defaults delete local.netscanner.qa >/dev/null 2>&1 || true
+  run en "en-" "03b-cidr-host-bits,04-scanning,05-results,06-host-ports,10-snmp-sheet-v3,11-modbus,13b-snmp-large,13c-mib,15-local"
+fi
+
+# 審查頁用的縮小版（寬 1600 的 JPEG）與 manifest
+WEB="$PWD/build/qa/web/shots"
+rm -rf "$WEB" && mkdir -p "$WEB"
+for f in "$OUT"/*.png; do sips -s format jpeg -s formatOptions 80 -Z 1600 "$f" --out "$WEB/$(basename "${f%.png}").jpg" >/dev/null; done
+cp "$OUT"/*manifest.json "$WEB/"
+
+ls "$OUT"
+echo "完成：$OUT（審查頁用的檔案在 $WEB）"

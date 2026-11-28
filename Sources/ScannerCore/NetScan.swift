@@ -1,6 +1,10 @@
 import Darwin
 import Foundation
 import Network
+import os
+import SystemConfiguration
+
+let scanLog = Logger(subsystem: "local.netscanner", category: "scan")
 
 public enum NetScan {
     public static let services: [UInt16: String] = [
@@ -62,6 +66,27 @@ public enum NetScan {
         return out
     }
 
+    /// CIDR 的 IP 不是網段開頭時（例如 192.168.1.5/24），回傳實際會掃的網段，給畫面提醒並一鍵改正
+    public struct CIDRFix: Equatable, Sendable {
+        public let given: String     // 192.168.1.5/24
+        public let network: String   // 192.168.1.0/24
+        public let first: String, last: String   // 實際掃描的頭尾（已排除網路位址與廣播）
+    }
+
+    public static func cidrFixes(_ text: String) -> [CIDRFix] {
+        let compact = text.replacingOccurrences(of: #"\s*([-/])\s*"#, with: "$1", options: .regularExpression)
+        return compact.split(whereSeparator: { $0 == "," || $0 == "，" || $0.isWhitespace }).compactMap { raw in
+            guard let slash = raw.firstIndex(of: "/"), let base = IPv4.parse(raw[..<slash]),
+                  let bits = Int(raw[raw.index(after: slash)...]), (0..<32).contains(bits) else { return nil }
+            let mask: UInt32 = bits == 0 ? 0 : ~UInt32(0) << (32 - bits)
+            let net = base & mask, bc = net | ~mask
+            guard base != net else { return nil }
+            let (lo, hi) = bits >= 31 ? (net, bc) : (net + 1, bc - 1)
+            return CIDRFix(given: String(raw), network: "\(IPv4.string(net))/\(bits)",
+                           first: IPv4.string(lo), last: IPv4.string(hi))
+        }
+    }
+
     /// 空字串 = 常用 port；否則如 `22,80-90,3389`
     public static func parsePorts(_ text: String) throws -> [UInt16] {
         let t = text.trimmingCharacters(in: .whitespaces)
@@ -90,9 +115,14 @@ public enum NetScan {
         var ifap: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&ifap) == 0, let first = ifap else { return nil }
         defer { freeifaddrs(ifap) }
-        for p in sequence(first: first, next: { $0.pointee.ifa_next }) {
+        // 先用系統預設路由走的介面（真正的區網），沒有才退回第一個 en*；避免選到 VM、VPN 的虛擬網段
+        let primary = (SCDynamicStoreCopyValue(nil, "State:/Network/Global/IPv4" as CFString) as? [String: Any])?["PrimaryInterface"] as? String
+        let all = Array(sequence(first: first, next: { $0.pointee.ifa_next }))
+        let ordered = all.filter { String(cString: $0.pointee.ifa_name) == primary } + all
+        for p in ordered {
             let i = p.pointee
-            guard String(cString: i.ifa_name).hasPrefix("en"),
+            let name = String(cString: i.ifa_name)
+            guard name == primary || name.hasPrefix("en"),
                   i.ifa_flags & UInt32(IFF_UP | IFF_LOOPBACK) == UInt32(IFF_UP),
                   let a = i.ifa_addr, a.pointee.sa_family == sa_family_t(AF_INET),
                   let m = i.ifa_netmask else { continue }
@@ -103,6 +133,27 @@ public enum NetScan {
             return "\(IPv4.string(ip & m2))/\(bits)"
         }
         return nil
+    }
+
+    /// 本機直接連著的區網（有廣播位址的介面；不含 loopback 與 VPN 這類點對點介面）。
+    /// 只有這些網段裡的設備能用 ARP 拿到 MAC。
+    public static func onLinkNetworks() -> [(net: UInt32, mask: UInt32)] {
+        var ifap: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&ifap) == 0, let first = ifap else { return [] }
+        defer { freeifaddrs(ifap) }
+        return sequence(first: first, next: { $0.pointee.ifa_next }).compactMap { p in
+            let i = p.pointee
+            guard i.ifa_flags & UInt32(IFF_UP | IFF_LOOPBACK | IFF_POINTOPOINT | IFF_BROADCAST) == UInt32(IFF_UP | IFF_BROADCAST),
+                  let a = i.ifa_addr, a.pointee.sa_family == sa_family_t(AF_INET), let m = i.ifa_netmask else { return nil }
+            let ip = a.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { UInt32(bigEndian: $0.pointee.sin_addr.s_addr) }
+            let mask = m.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { UInt32(bigEndian: $0.pointee.sin_addr.s_addr) }
+            return (ip & mask, mask)
+        }
+    }
+
+    /// 有任何一個位址不在本機區網（要經過路由器或 VPN）
+    public static func hasOffLinkTargets(_ ips: [UInt32], networks: [(net: UInt32, mask: UInt32)]) -> Bool {
+        ips.contains { ip in ip >> 24 != 127 && !networks.contains { ip & $0.mask == $0.net } }   // 127.x 是本機
     }
 
     // MARK: - 探測
@@ -226,8 +277,52 @@ public enum NetScan {
 
     // MARK: - MAC / 名稱
 
+    /// 先在程式內用 sysctl 讀 ARP 表；讀不到才退回執行 `arp -an`。
+    /// 另外啟動的 arp 不一定算在 NetScanner 名下：macOS 可能把它當成沒有「區域網路」權限的程式，讀出來是空的。
     public static func arpTable() async -> [UInt32: String] {
-        parseARP(await run("/usr/sbin/arp", ["-an"]))
+        let direct = arpTableSysctl()
+        if !direct.isEmpty { return direct }
+        return parseARP(await run("/usr/sbin/arp", ["-an"]))
+    }
+
+    /// 路由表裡有連結層位址（RTF_LLINFO）的 IPv4 項目＝ARP 表
+    static func arpTableSysctl() -> [UInt32: String] {
+        var mib: [Int32] = [CTL_NET, PF_ROUTE, 0, AF_INET, NET_RT_FLAGS, RTF_LLINFO]
+        var len = 0
+        guard sysctl(&mib, 6, nil, &len, nil, 0) == 0, len > 0 else { return [:] }
+        var buf = [UInt8](repeating: 0, count: len)
+        guard sysctl(&mib, 6, &buf, &len, nil, 0) == 0 else { return [:] }
+        return parseRouteDump(Array(buf.prefix(len)))
+    }
+
+    /// 每筆是 rt_msghdr，後面接目的位址（sockaddr_in）與閘道（sockaddr_dl，裡面是 MAC）
+    static func parseRouteDump(_ buf: [UInt8]) -> [UInt32: String] {
+        var out: [UInt32: String] = [:]
+        let hdr = MemoryLayout<rt_msghdr>.size
+        let dataOffset = MemoryLayout<sockaddr_dl>.offset(of: \.sdl_data)!
+        buf.withUnsafeBytes { raw in
+            var off = 0
+            while off + hdr <= raw.count {
+                let msglen = Int(raw.loadUnaligned(fromByteOffset: off, as: rt_msghdr.self).rtm_msglen)
+                guard msglen > 0, off + msglen <= raw.count else { break }
+                defer { off += msglen }
+                var p = off + hdr
+                guard p + MemoryLayout<sockaddr_in>.size <= off + msglen else { continue }
+                let sin = raw.loadUnaligned(fromByteOffset: p, as: sockaddr_in.self)
+                guard sin.sin_family == sa_family_t(AF_INET) else { continue }
+                let saLen = Int(sin.sin_len)
+                p += saLen > 0 ? ((saLen - 1) | 3) + 1 : 4   // sockaddr 以 4 bytes 對齊
+                guard p + dataOffset <= off + msglen else { continue }
+                let sdl = raw.loadUnaligned(fromByteOffset: p, as: sockaddr_dl.self)
+                guard sdl.sdl_family == sa_family_t(AF_LINK), sdl.sdl_alen == 6 else { continue }
+                let macStart = p + dataOffset + Int(sdl.sdl_nlen)
+                guard macStart + 6 <= off + msglen else { continue }
+                let bytes = (0..<6).map { raw[macStart + $0] }
+                guard bytes.contains(where: { $0 != 0 }) else { continue }   // 還沒解析完成的項目
+                out[UInt32(bigEndian: sin.sin_addr.s_addr)] = bytes.map { String(format: "%02X", $0) }.joined(separator: ":")
+            }
+        }
+        return out
     }
 
     /// 執行系統指令並回傳 stdout（失敗回傳空字串）
@@ -305,7 +400,10 @@ public enum NetScan {
                 if Task.isCancelled { return cont.finish() }
 
                 await state.phase(String(localized: "讀取 MAC 與名稱…"), 0.4)
-                for (ip, mac) in await arpTable() where targets.contains(ip) {
+                let arp = await arpTable()
+                scanLog.notice("ARP table: \(arp.count, privacy: .public) entries, \(arp.keys.filter { targets.contains($0) }.count, privacy: .public) in range")
+                if arp.isEmpty { cont.yield(.arpUnavailable) }
+                for (ip, mac) in arp where targets.contains(ip) {
                     await state.markAlive(ip)   // 有 ARP 回應就代表在線，即使擋了 ping
                     await state.setMAC(ip, mac, VendorDB.shared.lookup(mac))
                 }
