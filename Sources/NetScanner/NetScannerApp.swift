@@ -1,4 +1,5 @@
 import AppKit
+import Carbon
 import ScannerCore
 import SwiftUI
 import UniformTypeIdentifiers
@@ -19,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate()
     }
     func applicationShouldTerminateAfterLastWindowClosed(_: NSApplication) -> Bool { true }
+    func applicationWillTerminate(_: Notification) { RomanInput.restore() }
 }
 
 struct Row: Identifiable {
@@ -43,17 +45,37 @@ enum Favorites {
     }
 }
 
-/// 網段／port 欄位只允許英數輸入法。
-/// 注音等輸入法會把輸入留在「組字中」，此時第一次點「掃描」只會被拿去送出組字，按鈕不會觸發。
+/// 網段／port 欄位只允許英數輸入法（搜尋欄不限制，才能用中文過濾）。
+/// 注音等輸入法會把打的字留在「組字中」，第一次按 Enter 只會送出組字，要按第二次才開始掃描。
+/// 切成英數時記住原本的輸入法；離開欄位、App 進入背景或結束時換回去，避免使用者被留在英文。
 enum RomanInput {
-    static func restrict(_ on: Bool) {
-        // 等焦點真正移到新欄位（共用的 field editor）後再設定
+    private static var saved: TISInputSource?
+
+    /// 依目前焦點決定要不要限制。焦點改變、視窗成為／不再是 key window、App 進入背景時呼叫。
+    static func update() {
+        // 等焦點真正移到新欄位（共用的 field editor）後再判斷
         DispatchQueue.main.async {
-            guard let editor = NSApp.keyWindow?.firstResponder as? NSTextView else { return }
-            editor.inputContext?.allowedInputSourceLocales = on ? [NSAllRomanInputSourcesLocaleIdentifier] : nil
+            let editor = NSApp.isActive ? NSApp.keyWindow?.firstResponder as? NSTextView : nil
+            let roman = editor.map { !($0.delegate is NSSearchField) } ?? false
+            if roman {
+                if saved == nil { saved = TISCopyCurrentKeyboardInputSource().takeRetainedValue() }
+                editor?.inputContext?.allowedInputSourceLocales = [NSAllRomanInputSourcesLocaleIdentifier]
+            } else {
+                editor?.inputContext?.allowedInputSourceLocales = nil
+                restore()
+            }
         }
     }
+
+    /// 換回切換前的輸入法
+    static func restore() {
+        guard let s = saved else { return }
+        saved = nil
+        TISSelectInputSource(s)
+    }
 }
+
+enum InputField { case range, ports }
 
 enum Tab: String, CaseIterable { case results = "結果", favorites = "我的最愛", local = "本機連線" }
 
@@ -68,7 +90,7 @@ struct ContentView: View {
     @State private var progress = 0.0
     @State private var status = String(localized: "就緒")
     @State private var error: String?
-    @FocusState private var inputFocused: Bool
+    @FocusState private var focus: InputField?
 
     /// 目前分頁要顯示的主機（掃描時 updateFavorite 已把即時資料寫回最愛）
     private var shownHosts: [ScanHost] {
@@ -120,7 +142,10 @@ struct ContentView: View {
         .searchable(text: $search, prompt: tab == .local ? LocalizedStringKey("過濾程式、位址、port") : "過濾名稱、IP、廠商、服務")
         .frame(minWidth: 820, minHeight: 500)
         .onChange(of: favorites) { Favorites.save($1) }
-        .onChange(of: inputFocused) { RomanInput.restrict($1) }
+        .onChange(of: focus) { RomanInput.update() }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in RomanInput.update() }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in RomanInput.update() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in RomanInput.update() }
     }
 
     @ViewBuilder private var scannerView: some View {
@@ -129,11 +154,11 @@ struct ContentView: View {
                 TextField("網段，例如 192.168.0.1-254、192.168.0.0/24（可用逗號、空白、換行分隔）",
                           text: $range, axis: .vertical)
                     .lineLimit(1...4)
-                    .focused($inputFocused)
+                    .focused($focus, equals: .range)
                     .disabled(tab == .favorites)   // 我的最愛分頁掃的是最愛清單
                     .help(tab == .favorites ? LocalizedStringKey("我的最愛分頁會直接重新掃描最愛中的主機") : "")
                 TextField("Port（留白 = 常用 port），例如 1-1024,3389", text: $portsText)
-                    .focused($inputFocused)
+                    .focused($focus, equals: .ports)
                     .frame(width: 280)
                 Button(scanTask == nil ? LocalizedStringKey("掃描") : "停止") { scanTask == nil ? start() : scanTask?.cancel() }
                     .keyboardShortcut(.defaultAction)
