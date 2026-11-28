@@ -1,0 +1,87 @@
+import Foundation
+
+public struct OpenPort: Identifiable, Hashable, Sendable, Codable {
+    public let port: UInt16
+    public let service: String
+    public let banner: String?
+    public var id: UInt16 { port }
+}
+
+public struct ScanHost: Identifiable, Hashable, Sendable, Codable {
+    public let ipValue: UInt32
+    public var name: String?
+    public var mac: String?
+    public var vendor: String?
+    public var ports: [OpenPort] = []
+
+    public var ip: String { IPv4.string(ipValue) }
+    public var id: UInt32 { ipValue }
+
+    /// 我的最愛的 key：有 MAC 用 MAC（DHCP 換 IP 也對得上），沒有才退回 IP
+    public var favoriteKey: String { mac ?? "ip:\(ip)" }
+}
+
+public enum ScanEvent: Sendable {
+    case host(ScanHost)                 // 新增或更新（同 ipValue 覆蓋）
+    case progress(Double, String)   // 0...1, 目前階段
+}
+
+public enum ProbeResult: Sendable, Equatable {
+    case open(String?)   // 連上，附 banner
+    case refused         // RST：port 關閉但主機存在
+    case timeout         // 無回應／不可達
+}
+
+public enum ScanError: LocalizedError {
+    case badRange(String), badPorts(String), tooMany(Int)
+
+    public var errorDescription: String? {
+        switch self {
+        case .badRange(let s): "無法解析網段：\(s)"
+        case .badPorts(let s): "無法解析 port：\(s)"
+        case .tooMany(let n): "位址太多（上限 \(n) 個）"
+        }
+    }
+}
+
+public enum IPv4 {
+    public static func parse<S: StringProtocol>(_ s: S) -> UInt32? {
+        let parts = s.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 4 else { return nil }
+        var v: UInt32 = 0
+        for p in parts {
+            guard let n = UInt8(p) else { return nil }
+            v = v << 8 | UInt32(n)
+        }
+        return v
+    }
+
+    public static func string(_ v: UInt32) -> String {
+        "\(v >> 24).\(v >> 16 & 255).\(v >> 8 & 255).\(v & 255)"
+    }
+}
+
+/// IEEE OUI 對照表（Resources/oui.txt，由 fetch-oui.sh 下載後打包進 .app）
+public final class VendorDB: Sendable {
+    let map: [String: String]
+
+    public init(text: String) {
+        var m: [String: String] = [:]
+        for line in text.split(whereSeparator: \.isNewline) where line.contains("(hex)") {
+            let c = line.components(separatedBy: "(hex)")
+            let key = c[0].trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "-", with: "")
+            m[key] = c[1].trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        map = m
+    }
+
+    public static let shared = VendorDB(text: Bundle.main.url(forResource: "oui", withExtension: "txt")
+        .flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? "")
+
+    public func lookup(_ mac: String) -> String? {
+        let hex = mac.replacingOccurrences(of: ":", with: "")
+        guard hex.count == 12, let first = UInt8(hex.prefix(2), radix: 16) else { return nil }
+        if first & 0x02 != 0 { return "隨機 MAC（私有位址）" }
+        return map[String(hex.prefix(6))]
+    }
+}

@@ -1,0 +1,223 @@
+import AppKit
+import ScannerCore
+import SwiftUI
+import UniformTypeIdentifiers
+
+@main
+struct NetScannerApp: App {
+    @NSApplicationDelegateAdaptor private var delegate: AppDelegate
+    var body: some Scene {
+        WindowGroup("NetScanner") { ContentView() }
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    // 讓 `swift run`（非 .app）也能出現在 Dock 並取得焦點
+    func applicationDidFinishLaunching(_: Notification) {
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate()
+    }
+    func applicationShouldTerminateAfterLastWindowClosed(_: NSApplication) -> Bool { true }
+}
+
+struct Row: Identifiable {
+    let id: String
+    var host: ScanHost?   // 只有主機列有值
+    var starred = false
+    let name: String
+    var ip = "", vendor = "", mac = ""
+    var children: [Row]?
+}
+
+/// 我的最愛：key 為 `ScanHost.favoriteKey`（MAC，沒有才用 IP），存最後一次看到的主機資料到 UserDefaults
+enum Favorites {
+    static let key = "favorites"
+    static func load() -> [String: ScanHost] {
+        guard let d = UserDefaults.standard.data(forKey: key),
+              let list = try? JSONDecoder().decode([ScanHost].self, from: d) else { return [:] }
+        return Dictionary(list.map { ($0.favoriteKey, $0) }, uniquingKeysWith: { a, _ in a })
+    }
+    static func save(_ favs: [String: ScanHost]) {
+        UserDefaults.standard.set(try? JSONEncoder().encode(Array(favs.values)), forKey: key)
+    }
+}
+
+enum Tab: String, CaseIterable { case results = "結果", favorites = "我的最愛", local = "本機連線" }
+
+struct ContentView: View {
+    @State private var tab = Tab.results
+    @State private var range = NetScan.localSubnet() ?? "192.168.1.1-254"
+    @State private var portsText = ""
+    @State private var search = ""
+    @State private var hosts: [UInt32: ScanHost] = [:]
+    @State private var favorites = Favorites.load()
+    @State private var scanTask: Task<Void, Never>?
+    @State private var progress = 0.0
+    @State private var status = "就緒"
+    @State private var error: String?
+
+    /// 目前分頁要顯示的主機（掃描時 updateFavorite 已把即時資料寫回最愛）
+    private var shownHosts: [ScanHost] {
+        let list = tab == .favorites ? Array(favorites.values) : Array(hosts.values)
+        return list.sorted { ($0.ipValue, $0.favoriteKey) < ($1.ipValue, $1.favoriteKey) }
+    }
+
+    /// 這台主機在最愛裡的 key：先比 MAC，再比沒有 MAC 時存的 IP key
+    private func favoriteKey(for h: ScanHost) -> String? {
+        if let mac = h.mac, favorites[mac] != nil { return mac }
+        let ipKey = "ip:\(h.ip)"
+        return favorites[ipKey] != nil ? ipKey : nil
+    }
+
+    private var rows: [Row] {
+        let q = search.lowercased()
+        return shownHosts.compactMap { h in
+            let kids = h.ports.map { p in
+                Row(id: "\(h.ip)|\(h.mac ?? "")|\(p.port)",
+                    name: "\(p.port)  \(p.service)" + (p.banner.map { "  —  \($0)" } ?? ""))
+            }
+            // 同一 IP 可能有兩筆最愛（舊 IP key 與新 MAC key），所以 id 同時含 IP 與 MAC
+            let row = Row(id: "\(h.ip)|\(h.mac ?? "")", host: h, starred: favoriteKey(for: h) != nil,
+                          name: h.name ?? h.ip, ip: h.ip, vendor: h.vendor ?? "", mac: h.mac ?? "",
+                          children: kids.isEmpty ? nil : kids)
+            if q.isEmpty { return row }
+            let hay = ([row.name, row.ip, row.vendor, row.mac] + kids.map(\.name)).joined(separator: " ").lowercased()
+            return hay.contains(q) ? row : nil
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Picker("", selection: $tab) {
+                ForEach(Tab.allCases, id: \.self) { Text($0.rawValue) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding([.horizontal, .top], 8)
+
+            if tab == .local {
+                LocalConnectionsView(search: search)
+            } else {
+                scannerView
+            }
+        }
+        .searchable(text: $search, prompt: tab == .local ? "過濾程式、位址、port" : "過濾名稱、IP、廠商、服務")
+        .frame(minWidth: 820, minHeight: 500)
+        .onChange(of: favorites) { Favorites.save($1) }
+    }
+
+    @ViewBuilder private var scannerView: some View {
+            HStack {
+                // 可貼上多行；以逗號、空白或換行分隔
+                TextField("網段，例如 192.168.0.1-254、192.168.0.0/24（可用逗號、空白、換行分隔）",
+                          text: $range, axis: .vertical)
+                    .lineLimit(1...4)
+                    .disabled(tab == .favorites)   // 我的最愛分頁掃的是最愛清單
+                    .help(tab == .favorites ? "我的最愛分頁會直接重新掃描最愛中的主機" : "")
+                TextField("Port（留白 = 常用 port），例如 1-1024,3389", text: $portsText)
+                    .frame(width: 280)
+                Button(scanTask == nil ? "掃描" : "停止") { scanTask == nil ? start() : scanTask?.cancel() }
+                    .keyboardShortcut(.defaultAction)
+            }
+            .textFieldStyle(.roundedBorder)
+            .onSubmit(start)
+            .padding(8)
+
+            Table(rows, children: \.children) {
+                TableColumn("") { r in
+                    if let h = r.host {
+                        Button { toggleFavorite(h) } label: {
+                            Image(systemName: r.starred ? "star.fill" : "star")
+                                .foregroundStyle(r.starred ? Color.yellow : Color.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .help(r.starred ? "從我的最愛移除" : "加入我的最愛")
+                        .accessibilityLabel(r.starred ? "從我的最愛移除" : "加入我的最愛")
+                    }
+                }
+                .width(22)
+                TableColumn("名稱") { r in
+                    Label(r.name, systemImage: r.host != nil ? "desktopcomputer" : "point.3.connected.trianglepath.dotted")
+                        .textSelection(.enabled)
+                }
+                .width(min: 200, ideal: 320)
+                TableColumn("IP") { r in Text(r.ip).monospacedDigit().textSelection(.enabled) }
+                    .width(min: 110, ideal: 120)
+                TableColumn("製造商", value: \.vendor)
+                TableColumn("MAC 位址") { r in Text(r.mac).font(.body.monospaced()).textSelection(.enabled) }
+                    .width(min: 140, ideal: 150)
+            }
+
+            HStack {
+                if scanTask != nil { ProgressView(value: progress).frame(width: 120) }
+                Text(error ?? status).foregroundStyle(error == nil ? Color.secondary : Color.red)
+                Spacer()
+                let shown = shownHosts
+                Text("\(shown.count) 台主機 · \(shown.reduce(0) { $0 + $1.ports.count }) 個開放 port")
+                    .foregroundStyle(.secondary)
+                Button("匯出 CSV", action: exportCSV).disabled(shown.isEmpty)
+            }
+            .font(.callout)
+            .padding(8)
+    }
+
+    private func toggleFavorite(_ h: ScanHost) {
+        if let k = favoriteKey(for: h) { favorites[k] = nil } else { favorites[h.favoriteKey] = h }
+    }
+
+    /// 掃描結果更新最愛（MAC 對上就算 IP 變了也更新）；這次沒拿到的欄位保留上次的值。
+    /// 原本以 IP 存的最愛，一旦掃到 MAC 就改用 MAC 當 key。
+    private func updateFavorite(_ h: ScanHost) {
+        guard let k = favoriteKey(for: h), let old = favorites[k] else { return }
+        var merged = h
+        merged.name = h.name ?? old.name
+        merged.mac = h.mac ?? old.mac
+        merged.vendor = h.vendor ?? old.vendor
+        if h.ports.isEmpty { merged.ports = old.ports }
+        favorites[k] = nil
+        favorites[merged.favoriteKey] = merged
+    }
+
+    private func start() {
+        guard scanTask == nil else { return }
+        let ips: [UInt32], ports: [UInt16]
+        do {
+            // 我的最愛分頁：直接重掃最愛清單
+            ips = tab == .favorites ? Set(favorites.values.map(\.ipValue)).sorted() : try NetScan.parseRange(range)
+            ports = try NetScan.parsePorts(portsText)
+        } catch {
+            self.error = error.localizedDescription
+            return
+        }
+        guard !ips.isEmpty else { error = "我的最愛是空的"; return }
+        error = nil
+        hosts = [:]
+        progress = 0
+        scanTask = Task {
+            for await event in NetScan.scan(ips: ips, ports: ports) {
+                switch event {
+                case .host(let h): hosts[h.ipValue] = h; updateFavorite(h)
+                case .progress(let p, let s): progress = p; status = s
+                }
+            }
+            if Task.isCancelled { status = "已停止" }
+            scanTask = nil
+        }
+    }
+
+    private func exportCSV() {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "netscan.csv"
+        panel.allowedContentTypes = [.commaSeparatedText]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        func q(_ s: String) -> String { "\"" + s.replacingOccurrences(of: "\"", with: "\"\"") + "\"" }
+        var csv = "\u{FEFF}IP,名稱,MAC,製造商,開放 Port\n"   // BOM 讓 Excel 正確顯示中文
+        for h in shownHosts {
+            let ports = h.ports.map { "\($0.port)/\($0.service)" }.joined(separator: " ")
+            csv += [h.ip, h.name ?? "", h.mac ?? "", h.vendor ?? "", ports].map(q).joined(separator: ",") + "\n"
+        }
+        do { try csv.write(to: url, atomically: true, encoding: .utf8) } catch { self.error = error.localizedDescription }
+    }
+}
