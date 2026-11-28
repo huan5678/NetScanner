@@ -5,14 +5,16 @@
 #   universal（預設）同時支援 Apple Silicon 與 Intel
 #   arm64            只給 Apple Silicon（M 系列）
 #   x86_64           只給 Intel Mac
-#   --zip            另外壓成 build/NetScanner-v<版本>-<架構>.zip（放到 GitHub Release 用）
+#   --zip            另外壓成 build/NetScanner-v<版本>-<名稱>.zip（放到 GitHub Release 用）
+#                    名稱：Universal / AppleSilicon-M-arm64 / Intel-x86_64，讓使用者一眼看出該下載哪個
 set -euo pipefail
 cd "$(dirname "$0")"
 
 ARCH="${1:-universal}"
 case "$ARCH" in
-  universal) ARCHS=(--arch arm64 --arch x86_64) ;;
-  arm64 | x86_64) ARCHS=(--arch "$ARCH") ;;
+  universal) ARCHS=(--arch arm64 --arch x86_64); LABEL=Universal ;;
+  arm64) ARCHS=(--arch arm64); LABEL=AppleSilicon-M-arm64 ;;
+  x86_64) ARCHS=(--arch x86_64); LABEL=Intel-x86_64 ;;
   *) echo "用法：./build-app.sh [universal|arm64|x86_64] [--zip]" >&2; exit 1 ;;
 esac
 
@@ -39,7 +41,7 @@ echo "完成：$APP（$(lipo -archs "$APP/Contents/MacOS/NetScanner")）"
 
 if [ "${2:-}" = "--zip" ]; then
   VERSION=$(plutil -extract CFBundleShortVersionString raw Info.plist)
-  ZIP="build/NetScanner-v$VERSION-$ARCH.zip"
+  ZIP="build/NetScanner-v$VERSION-$LABEL.zip"
   rm -f "$ZIP"
   ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP"
   echo "壓縮檔：$ZIP"

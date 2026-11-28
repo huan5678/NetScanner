@@ -51,7 +51,7 @@ open build/NetScanner.app
 | `universal`（預設） | 同時包含 Apple Silicon 與 Intel 的執行檔 |
 | `arm64` | 只給 Apple Silicon（M 系列）Mac |
 | `x86_64` | 只給 Intel Mac |
-| `--zip` | 另外壓成 `build/NetScanner-v<版本>-<架構>.zip`，版本取自 `Info.plist` |
+| `--zip` | 另外壓成 zip，版本取自 `Info.plist`：`NetScanner-v<版本>-AppleSilicon-M-arm64.zip`、`NetScanner-v<版本>-Intel-x86_64.zip`（universal 為 `-Universal.zip`） |
 
 流程：
 
@@ -97,8 +97,8 @@ swift test
 
 到 [Releases](https://github.com/huan5678/NetScanner/releases) 依你的 Mac 下載對應的檔案（Apple 選單 → 關於這台 Mac，看「晶片」或「處理器」）：
 
-- Apple M 系列晶片：`NetScanner-v<版本>-arm64.zip`
-- Intel 處理器：`NetScanner-v<版本>-x86_64.zip`
+- Apple M 系列晶片：`NetScanner-v<版本>-AppleSilicon-M-arm64.zip`
+- Intel 處理器：`NetScanner-v<版本>-Intel-x86_64.zip`
 
 ### 打不開？
 
