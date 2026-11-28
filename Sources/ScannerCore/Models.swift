@@ -37,9 +37,9 @@ public enum ScanError: LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .badRange(let s): "無法解析網段：\(s)"
-        case .badPorts(let s): "無法解析 port：\(s)"
-        case .tooMany(let n): "位址太多（上限 \(n) 個）"
+        case .badRange(let s): String(localized: "無法解析網段：\(s)")
+        case .badPorts(let s): String(localized: "無法解析 port：\(s)")
+        case .tooMany(let n): String(localized: "位址太多（上限 \(n) 個）")
         }
     }
 }
@@ -81,7 +81,7 @@ public final class VendorDB: Sendable {
     public func lookup(_ mac: String) -> String? {
         let hex = mac.replacingOccurrences(of: ":", with: "")
         guard hex.count == 12, let first = UInt8(hex.prefix(2), radix: 16) else { return nil }
-        if first & 0x02 != 0 { return "隨機 MAC（私有位址）" }
+        if first & 0x02 != 0 { return String(localized: "隨機 MAC（私有位址）") }
         return map[String(hex.prefix(6))]
     }
 }

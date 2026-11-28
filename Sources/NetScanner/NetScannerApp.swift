@@ -8,6 +8,7 @@ struct NetScannerApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
     var body: some Scene {
         WindowGroup("NetScanner") { ContentView() }
+        Settings { SettingsView() }
     }
 }
 
@@ -42,6 +43,18 @@ enum Favorites {
     }
 }
 
+/// 網段／port 欄位只允許英數輸入法。
+/// 注音等輸入法會把輸入留在「組字中」，此時第一次點「掃描」只會被拿去送出組字，按鈕不會觸發。
+enum RomanInput {
+    static func restrict(_ on: Bool) {
+        // 等焦點真正移到新欄位（共用的 field editor）後再設定
+        DispatchQueue.main.async {
+            guard let editor = NSApp.keyWindow?.firstResponder as? NSTextView else { return }
+            editor.inputContext?.allowedInputSourceLocales = on ? [NSAllRomanInputSourcesLocaleIdentifier] : nil
+        }
+    }
+}
+
 enum Tab: String, CaseIterable { case results = "結果", favorites = "我的最愛", local = "本機連線" }
 
 struct ContentView: View {
@@ -53,8 +66,9 @@ struct ContentView: View {
     @State private var favorites = Favorites.load()
     @State private var scanTask: Task<Void, Never>?
     @State private var progress = 0.0
-    @State private var status = "就緒"
+    @State private var status = String(localized: "就緒")
     @State private var error: String?
+    @FocusState private var inputFocused: Bool
 
     /// 目前分頁要顯示的主機（掃描時 updateFavorite 已把即時資料寫回最愛）
     private var shownHosts: [ScanHost] {
@@ -89,7 +103,7 @@ struct ContentView: View {
     var body: some View {
         VStack(spacing: 0) {
             Picker("", selection: $tab) {
-                ForEach(Tab.allCases, id: \.self) { Text($0.rawValue) }
+                ForEach(Tab.allCases, id: \.self) { Text(LocalizedStringKey($0.rawValue)) }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
@@ -103,9 +117,10 @@ struct ContentView: View {
                 scannerView
             }
         }
-        .searchable(text: $search, prompt: tab == .local ? "過濾程式、位址、port" : "過濾名稱、IP、廠商、服務")
+        .searchable(text: $search, prompt: tab == .local ? LocalizedStringKey("過濾程式、位址、port") : "過濾名稱、IP、廠商、服務")
         .frame(minWidth: 820, minHeight: 500)
         .onChange(of: favorites) { Favorites.save($1) }
+        .onChange(of: inputFocused) { RomanInput.restrict($1) }
     }
 
     @ViewBuilder private var scannerView: some View {
@@ -114,11 +129,13 @@ struct ContentView: View {
                 TextField("網段，例如 192.168.0.1-254、192.168.0.0/24（可用逗號、空白、換行分隔）",
                           text: $range, axis: .vertical)
                     .lineLimit(1...4)
+                    .focused($inputFocused)
                     .disabled(tab == .favorites)   // 我的最愛分頁掃的是最愛清單
-                    .help(tab == .favorites ? "我的最愛分頁會直接重新掃描最愛中的主機" : "")
+                    .help(tab == .favorites ? LocalizedStringKey("我的最愛分頁會直接重新掃描最愛中的主機") : "")
                 TextField("Port（留白 = 常用 port），例如 1-1024,3389", text: $portsText)
+                    .focused($inputFocused)
                     .frame(width: 280)
-                Button(scanTask == nil ? "掃描" : "停止") { scanTask == nil ? start() : scanTask?.cancel() }
+                Button(scanTask == nil ? LocalizedStringKey("掃描") : "停止") { scanTask == nil ? start() : scanTask?.cancel() }
                     .keyboardShortcut(.defaultAction)
             }
             .textFieldStyle(.roundedBorder)
@@ -133,8 +150,8 @@ struct ContentView: View {
                                 .foregroundStyle(r.starred ? Color.yellow : Color.secondary)
                         }
                         .buttonStyle(.plain)
-                        .help(r.starred ? "從我的最愛移除" : "加入我的最愛")
-                        .accessibilityLabel(r.starred ? "從我的最愛移除" : "加入我的最愛")
+                        .help(r.starred ? LocalizedStringKey("從我的最愛移除") : "加入我的最愛")
+                        .accessibilityLabel(r.starred ? LocalizedStringKey("從我的最愛移除") : "加入我的最愛")
                     }
                 }
                 .width(22)
@@ -191,7 +208,7 @@ struct ContentView: View {
             self.error = error.localizedDescription
             return
         }
-        guard !ips.isEmpty else { error = "我的最愛是空的"; return }
+        guard !ips.isEmpty else { error = String(localized: "我的最愛是空的"); return }
         error = nil
         hosts = [:]
         progress = 0
@@ -202,7 +219,7 @@ struct ContentView: View {
                 case .progress(let p, let s): progress = p; status = s
                 }
             }
-            if Task.isCancelled { status = "已停止" }
+            if Task.isCancelled { status = String(localized: "已停止") }
             scanTask = nil
         }
     }
@@ -213,7 +230,7 @@ struct ContentView: View {
         panel.allowedContentTypes = [.commaSeparatedText]
         guard panel.runModal() == .OK, let url = panel.url else { return }
         func q(_ s: String) -> String { "\"" + s.replacingOccurrences(of: "\"", with: "\"\"") + "\"" }
-        var csv = "\u{FEFF}IP,名稱,MAC,製造商,開放 Port\n"   // BOM 讓 Excel 正確顯示中文
+        var csv = "\u{FEFF}" + String(localized: "IP,名稱,MAC,製造商,開放 Port") + "\n"   // BOM 讓 Excel 正確顯示中文
         for h in shownHosts {
             let ports = h.ports.map { "\($0.port)/\($0.service)" }.joined(separator: " ")
             csv += [h.ip, h.name ?? "", h.mac ?? "", h.vendor ?? "", ports].map(q).joined(separator: ",") + "\n"

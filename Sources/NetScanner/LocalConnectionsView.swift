@@ -9,6 +9,11 @@ struct LocalConnectionsView: View {
     @State private var sockets: [LocalSocket] = []
     @State private var filter = Filter.all
     @State private var loading = false
+    @State private var selection: LocalSocket.ID?
+    @State private var pendingKill: LocalSocket?   // 等使用者確認要結束的程式
+    @State private var killError: String?
+
+    private var selected: LocalSocket? { sockets.first { $0.id == selection } }
 
     private var shown: [LocalSocket] {
         let q = search.lowercased()
@@ -28,20 +33,23 @@ struct LocalConnectionsView: View {
         VStack(spacing: 0) {
             HStack {
                 Picker("", selection: $filter) {
-                    ForEach(Filter.allCases, id: \.self) { Text($0.rawValue) }
+                    ForEach(Filter.allCases, id: \.self) { Text(LocalizedStringKey($0.rawValue)) }
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .fixedSize()
                 Spacer()
                 if loading { ProgressView().controlSize(.small) }
+                Button("結束程式…", role: .destructive) { pendingKill = selected }
+                    .disabled(selected == nil)
+                    .help("結束佔用所選 port 的程式")
                 Button("重新整理") { Task { await reload() } }
                     .keyboardShortcut("r")
                     .disabled(loading)
             }
             .padding(8)
 
-            Table(shown) {
+            Table(shown, selection: $selection) {
                 TableColumn("程式") { s in Text(s.command).textSelection(.enabled) }
                     .width(min: 120, ideal: 160)
                 TableColumn("PID") { s in Text(String(s.pid)).monospacedDigit() }
@@ -58,6 +66,11 @@ struct LocalConnectionsView: View {
                 }
                 .width(min: 80, ideal: 100)
             }
+            .contextMenu(forSelectionType: LocalSocket.ID.self) { ids in
+                if let s = sockets.first(where: { $0.id == ids.first }) {
+                    Button("結束程式…") { pendingKill = s }
+                }
+            }
 
             HStack {
                 Text("\(sockets.filter(\.isListening).count) 個監聽 · \(sockets.filter { $0.remote != nil }.count) 個連線")
@@ -69,6 +82,34 @@ struct LocalConnectionsView: View {
             .padding(8)
         }
         .task { await reload() }
+        .alert(pendingKill.map { Text("要結束「\($0.command)」（PID \(String($0.pid))）嗎？") } ?? Text(verbatim: ""),
+               isPresented: Binding(get: { pendingKill != nil }, set: { if !$0 { pendingKill = nil } }),
+               presenting: pendingKill) { s in
+            Button("結束", role: .destructive) { end(s, force: false) }
+            Button("強制結束", role: .destructive) { end(s, force: true) }
+            Button("取消", role: .cancel) {}
+        } message: { s in
+            Text("它正在使用 \(s.local)。強制結束會立刻停止程式，未儲存的資料可能遺失。")
+        }
+        .alert("無法結束程式", isPresented: Binding(get: { killError != nil }, set: { if !$0 { killError = nil } })) {
+            Button("好") {}
+        } message: {
+            Text(killError ?? "")
+        }
+    }
+
+    private func end(_ s: LocalSocket, force: Bool) {
+        do {
+            try NetScan.terminate(pid: s.pid, force: force)
+        } catch {
+            killError = error.localizedDescription
+            return
+        }
+        selection = nil
+        Task {
+            try? await Task.sleep(for: .milliseconds(500))   // 等程式關掉 socket 再重新整理
+            await reload()
+        }
     }
 
     private func reload() async {

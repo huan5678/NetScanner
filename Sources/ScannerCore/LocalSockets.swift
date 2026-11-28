@@ -56,3 +56,31 @@ extension NetScan {
         return out
     }
 }
+
+public enum KillError: LocalizedError, Equatable {
+    case protected, notFound, notPermitted, other(Int32)
+
+    public var errorDescription: String? {
+        switch self {
+        case .protected: String(localized: "不能結束系統程式或 NetScanner 本身")
+        case .notFound: String(localized: "程式已經結束了")
+        case .notPermitted: String(localized: "沒有權限結束這個程式（可能屬於其他使用者或系統）")
+        case .other(let code): String(localized: "無法結束程式（錯誤碼 \(code)）")
+        }
+    }
+}
+
+extension NetScan {
+    /// 結束指定 PID（只針對這一個程序，不像 pkill 會用名稱一次殺掉同名的全部程式）。
+    /// force = false 送 SIGTERM 讓程式自行收尾；true 送 SIGKILL 立即終止。
+    public static func terminate(pid: Int32, force: Bool) throws {
+        guard pid > 1, pid != getpid() else { throw KillError.protected }
+        guard kill(pid, force ? SIGKILL : SIGTERM) == 0 else {
+            switch errno {
+            case ESRCH: throw KillError.notFound
+            case EPERM: throw KillError.notPermitted
+            default: throw KillError.other(errno)
+            }
+        }
+    }
+}

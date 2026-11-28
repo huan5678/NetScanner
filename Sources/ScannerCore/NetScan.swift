@@ -19,7 +19,7 @@ public enum NetScan {
     static let discoveryPorts: [UInt16] = [80, 443, 22, 445, 139, 62078, 7000, 5000, 9100, 8080]
     static let httpPorts: Set<UInt16> = [80, 3000, 5000, 7000, 8000, 8008, 8080, 8888, 9000]
 
-    public static func serviceName(_ port: UInt16) -> String { services[port] ?? "未知" }
+    public static func serviceName(_ port: UInt16) -> String { services[port] ?? String(localized: "未知") }
 
     // MARK: - 解析輸入
 
@@ -292,19 +292,19 @@ public enum NetScan {
                 let state = ScanState(cont)
                 let targets = Set(ips)
 
-                await state.phase("Ping 掃描中…", 0)
+                await state.phase(String(localized: "Ping 掃描中…"), 0)
                 for ip in await pingSweep(ips) { await state.markAlive(ip) }
 
                 let pinged = await Set(state.aliveIPs())
                 let probes = ips.filter { !pinged.contains($0) }.flatMap { ip in discoveryPorts.map { (ip, $0) } }
-                await state.phase("探測主機中…", 0.1)
+                await state.phase(String(localized: "探測主機中…"), 0.1)
                 await forEachConcurrent(probes, limit: concurrency) { ip, port in
                     if await probe(IPv4.string(ip), port, timeout: timeout) != .timeout { await state.markAlive(ip) }
                     await state.tick(of: probes.count, from: 0.1, to: 0.4)
                 }
                 if Task.isCancelled { return cont.finish() }
 
-                await state.phase("讀取 MAC 與名稱…", 0.4)
+                await state.phase(String(localized: "讀取 MAC 與名稱…"), 0.4)
                 for (ip, mac) in await arpTable() where targets.contains(ip) {
                     await state.markAlive(ip)   // 有 ARP 回應就代表在線，即使擋了 ping
                     await state.setMAC(ip, mac, VendorDB.shared.lookup(mac))
@@ -312,7 +312,7 @@ public enum NetScan {
 
                 let alive = await state.aliveIPs()
                 let pairs = alive.flatMap { ip in ports.map { (ip, $0) } }
-                await state.phase("掃描 port 中…", 0.45)
+                await state.phase(String(localized: "掃描 port 中…"), 0.45)
                 async let names: Void = forEachConcurrent(alive, limit: 32) { ip in
                     if let n = await hostName(ip) { await state.setName(ip, n) }
                 }
@@ -323,7 +323,7 @@ public enum NetScan {
                     await state.tick(of: pairs.count, from: 0.45, to: 1)
                 }
                 await names
-                cont.yield(.progress(1, Task.isCancelled ? "已停止" : "完成"))
+                cont.yield(.progress(1, Task.isCancelled ? String(localized: "已停止") : String(localized: "完成")))
                 cont.finish()
             }
             cont.onTermination = { _ in task.cancel() }

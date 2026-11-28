@@ -83,6 +83,34 @@ import Testing
     #expect(await !NetScan.localSockets().isEmpty)
 }
 
+/// 每種語言的翻譯要有相同的 key，避免某語言漏翻
+@Test func translationsHaveSameKeys() throws {
+    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Resources")
+    func keys(_ lang: String) throws -> Set<String> {
+        let url = root.appendingPathComponent("\(lang).lproj/Localizable.strings")
+        return Set((try #require(NSDictionary(contentsOf: url) as? [String: String])).keys)
+    }
+    let en = try keys("en")
+    #expect(!en.isEmpty)
+    for lang in ["zh-Hans", "ja", "ko"] {
+        let other = try keys(lang)
+        #expect(en.symmetricDifference(other).isEmpty, "\(lang) 缺翻譯：\(en.symmetricDifference(other))")
+    }
+}
+
+@Test func terminatesOnlyThatProcess() throws {
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: "/bin/sleep")
+    p.arguments = ["30"]
+    try p.run()
+    try NetScan.terminate(pid: p.processIdentifier, force: false)
+    p.waitUntilExit()
+    #expect(p.terminationReason == .uncaughtSignal && p.terminationStatus == SIGTERM)
+    #expect(throws: KillError.notFound) { try NetScan.terminate(pid: p.processIdentifier, force: true) }
+    #expect(throws: KillError.protected) { try NetScan.terminate(pid: getpid(), force: false) }
+    #expect(throws: KillError.protected) { try NetScan.terminate(pid: 1, force: false) }
+}
+
 @Test func probesLocalhost() async throws {
     let listener = try NWListener(using: .tcp, on: .any)
     listener.newConnectionHandler = { c in
