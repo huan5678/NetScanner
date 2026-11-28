@@ -50,25 +50,29 @@ enum Favorites {
 /// 切成英數時記住原本的輸入法；離開欄位、App 進入背景或結束時換回去，避免使用者被留在英文。
 enum RomanInput {
     private static var saved: TISInputSource?
+    /// 目前被限制的 field editor。解除時一定要清掉它的限制：
+    /// 否則 App 回到前景時系統會先自動切成英數，接著記下的「原本輸入法」就變成英數。
+    private static weak var restricted: NSTextView?
 
     /// 依目前焦點決定要不要限制。焦點改變、視窗成為／不再是 key window、App 進入背景時呼叫。
     static func update() {
         // 等焦點真正移到新欄位（共用的 field editor）後再判斷
         DispatchQueue.main.async {
             let editor = NSApp.isActive ? NSApp.keyWindow?.firstResponder as? NSTextView : nil
-            let roman = editor.map { !($0.delegate is NSSearchField) } ?? false
-            if roman {
+            if let editor, !(editor.delegate is NSSearchField) {
                 if saved == nil { saved = TISCopyCurrentKeyboardInputSource().takeRetainedValue() }
-                editor?.inputContext?.allowedInputSourceLocales = [NSAllRomanInputSourcesLocaleIdentifier]
+                editor.inputContext?.allowedInputSourceLocales = [NSAllRomanInputSourcesLocaleIdentifier]
+                restricted = editor
             } else {
-                editor?.inputContext?.allowedInputSourceLocales = nil
                 restore()
             }
         }
     }
 
-    /// 換回切換前的輸入法
+    /// 解除限制並換回切換前的輸入法
     static func restore() {
+        restricted?.inputContext?.allowedInputSourceLocales = nil
+        restricted = nil
         guard let s = saved else { return }
         saved = nil
         TISSelectInputSource(s)
