@@ -2,11 +2,12 @@
 # 編譯並包成 build/NetScanner.app（未啟用 App Sandbox，才能執行 arp 與 ICMP socket）
 set -euo pipefail
 cd "$(dirname "$0")"
-swift build -c release
+# Universal binary：同時支援 Apple Silicon（arm64）與 Intel（x86_64）
+swift build -c release --arch arm64 --arch x86_64
 APP=build/NetScanner.app
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp .build/release/NetScanner "$APP/Contents/MacOS/"
+cp "$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)/NetScanner" "$APP/Contents/MacOS/"
 cp Info.plist "$APP/Contents/"
 cp -R Resources/*.lproj "$APP/Contents/Resources/"
 # App 圖示：由 Icon/icon-1024.png 產生 AppIcon.icns（Info.plist 的 CFBundleIconFile 指向它）

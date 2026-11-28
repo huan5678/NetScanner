@@ -23,7 +23,7 @@
 
 ## 系統需求
 
-- macOS 14 Sonoma 以上
+- macOS 14 Sonoma 以上，Apple Silicon 與 Intel Mac 皆可（universal binary）
 - 從原始碼建置需要 Xcode（或 Command Line Tools）提供的 Swift 5.10 以上
 
 ## 建置與執行
@@ -42,7 +42,7 @@ open build/NetScanner.app
 
 ### `build-app.sh`
 
-1. `swift build -c release`
+1. `swift build -c release --arch arm64 --arch x86_64`（universal binary）
 2. 組出 `build/NetScanner.app`：放入執行檔、`Info.plist`、各語言的 `*.lproj`、`oui.txt`（若存在）
 3. 由 `Icon/icon-1024.png` 產生 `AppIcon.icns`
 4. 以 ad-hoc 簽章（`codesign --sign -`）
