@@ -73,7 +73,7 @@ enum RomanInput {
 enum InputField { case range, ports }
 
 enum SidebarItem: Hashable {
-    case all, favorites, local
+    case all, favorites, local, routes
     case host(String)   // 主機的 favoriteKey
 }
 
@@ -247,6 +247,7 @@ struct ContentView: View {
     @State private var columns = NavigationSplitViewVisibility.all
     @State private var localRefresh = 0
     @State private var local = LocalModel()
+    @State private var routes = RoutesModel()
     @FocusState private var focus: InputField?
 
     var body: some View {
@@ -287,6 +288,7 @@ struct ContentView: View {
         case .all: AllHostsView(model: model, search: search, focus: $focus, connect: { connecting = true }) { selection = .host($0) }
         case .favorites: FavoritesView(model: model, search: search) { selection = .host($0) }
         case .local: LocalConnectionsView(model: local, search: search, refreshToken: localRefresh)
+        case .routes: RoutesView(model: routes, search: search, refreshToken: localRefresh)
         case .host(let key): HostPageView(model: model, key: key, search: search, showInspector: $showInspector).id(key)
         }
     }
@@ -372,6 +374,7 @@ struct ContentView: View {
     private var searchPrompt: LocalizedStringKey {
         switch selection ?? .all {
         case .local: "過濾程式、位址、port"
+        case .routes: "過濾路由表"
         case .host: "過濾這台的結果"
         default: "過濾名稱、IP、廠商、服務"
         }
@@ -382,6 +385,7 @@ struct ContentView: View {
         case .all: String(localized: "所有主機")
         case .favorites: String(localized: "我的最愛")
         case .local: String(localized: "本機連線")
+        case .routes: String(localized: "本機路由")
         case .host(let key): model.host(for: key).map { $0.name ?? $0.ip } ?? "NetScanner"
         }
     }
@@ -392,7 +396,7 @@ struct ContentView: View {
             model.hosts.isEmpty ? (model.scanTask == nil ? String(localized: "尚未掃描") : model.status)
                 : String(localized: "\(model.hosts.count) 台 · \(model.openPortCount) 個開放 port")
         case .favorites: String(localized: "\(model.favorites.count) 台 · 依 MAC 記住")
-        case .local: ""
+        case .local, .routes: ""
         case .host(let key): model.host(for: key)?.ip ?? ""
         }
     }
@@ -420,6 +424,8 @@ struct SidebarView: View {
                         .tag(SidebarItem.favorites)
                     Label("本機連線", systemImage: "laptopcomputer")
                         .tag(SidebarItem.local)
+                    Label("本機路由", systemImage: "arrow.triangle.branch")
+                        .tag(SidebarItem.routes)
                 }
                 let favs = model.favorites.sorted { $0.value.ipValue < $1.value.ipValue }.filter { matches($0.value) }
                 if !favs.isEmpty {

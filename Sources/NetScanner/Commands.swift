@@ -37,8 +37,8 @@ struct AppCommands: Commands {
 
     var body: some Commands {
         CommandMenu("掃描") {
-            if c?.page == .local {
-                Button("重新整理本機連線") { c?.refreshLocal() }
+            if c?.page == .local || c?.page == .routes {
+                Button(c?.page == .routes ? LocalizedStringKey("重新整理路由") : "重新整理本機連線") { c?.refreshLocal() }
                     .keyboardShortcut("r")
             } else {
                 Button("掃描網段") { c?.scan() }
