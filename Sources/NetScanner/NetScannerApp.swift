@@ -275,7 +275,7 @@ enum SidebarItem: Hashable {
             switch s.step {
             case .ports: await rescan(key: key, session: s)
             case .snmp: await s.snmp.run(ip: ip, account: key)
-            case .modbus: await s.modbus.read(ip: ip)
+            case .modbus: s.modbus.polling ? await s.modbus.poll(ip: ip) : await s.modbus.read(ip: ip)
             }
         }
     }

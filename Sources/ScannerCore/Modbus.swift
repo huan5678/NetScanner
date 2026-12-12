@@ -322,3 +322,64 @@ public enum ModbusFormat: String, CaseIterable, Sendable {
         return out.filter { seen.insert($0).inserted }
     }
 }
+
+// MARK: - 輪詢趨勢
+
+/// Modbus 輪詢的取樣：每次讀取記一筆（失敗記 nil），每個位址一條數列
+public struct ModbusTrend: Sendable {
+    public struct Read: Sendable {
+        public let t: Date
+        public let regs: [UInt16]?   // nil = 這次讀取失敗
+        public let values: [Double]? // 依讀取當下的格式換算，畫圖用
+    }
+
+    public static let keep = 10_000
+
+    public let addresses: [Int]
+    public private(set) var reads: [Read] = []
+    public private(set) var total = 0
+    public private(set) var failures = 0
+
+    public init(addresses: [Int]) { self.addresses = addresses }
+
+    /// rows 的數值：十進位格式直接解析，Hex 用原始值
+    public static func number(_ row: ModbusFormat.Row) -> Double? {
+        Double(row.value) ?? UInt32(row.raw.replacingOccurrences(of: " ", with: ""), radix: 16).map(Double.init)
+    }
+
+    public mutating func record(_ t: Date, regs: [UInt16]?, rows: [ModbusFormat.Row]?) {
+        total += 1
+        if regs == nil { failures += 1 }
+        reads.append(Read(t: t, regs: regs, values: rows?.map { Self.number($0) ?? .nan }))
+        // ponytail: 超過上限丟最舊的；陣列 removeFirst 在一萬筆內夠快
+        if reads.count > Self.keep { reads.removeFirst(reads.count - Self.keep) }
+    }
+
+    /// 某個位址（第 index 個）在 since 之後的值；讀取失敗為 nil
+    public func series(_ index: Int, since: Date) -> [(t: Date, v: Double?)] {
+        reads.filter { $0.t >= since }.map { r in
+            (r.t, r.values.flatMap { index < $0.count && !$0[index].isNaN ? $0[index] : nil })
+        }
+    }
+
+    public struct Stats: Equatable, Sendable {
+        public let min: Double, max: Double, avg: Double, first: Double, last: Double
+    }
+
+    public func stats(_ index: Int, since: Date) -> Stats? {
+        let v = series(index, since: since).compactMap(\.v)
+        guard let first = v.first, let last = v.last else { return nil }
+        return Stats(min: v.min()!, max: v.max()!, avg: v.reduce(0, +) / Double(v.count), first: first, last: last)
+    }
+
+    /// CSV：每次讀取、每個位址一列；失敗的那次每個位址各一列空值
+    public func csvRows(format: ModbusFormat, wordSwap: Bool, start: Int) -> [[String]] {
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return reads.flatMap { r -> [[String]] in
+            let t = iso.string(from: r.t)
+            guard let regs = r.regs else { return addresses.map { [t, String($0), "", ""] } }
+            return format.rows(regs, start: start, wordSwap: wordSwap).map { [t, String($0.address), $0.raw, $0.value] }
+        }
+    }
+}

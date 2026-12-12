@@ -57,11 +57,12 @@ extension View {
 
 enum StepState: Equatable {
     case idle, running, done(String), failed(String)
+    case progress(String)   // 執行中，並說明進度（例如輪詢次數）
 
     var color: Color {
         switch self {
         case .idle: .secondary
-        case .running: Theme.accent
+        case .running, .progress: Theme.accent
         case .done: .green
         case .failed: .red
         }
@@ -227,6 +228,12 @@ struct WalkRow: Identifiable {
     var units: [UnitRow] = []
     var identity: String?
     var state = StepState.idle
+    // 輪詢
+    var polling = false              // 設定欄的開關：執行鈕變成「開始輪詢」
+    var pollInterval = 0.5
+    private(set) var isPolling = false
+    var trend: ModbusTrend?          // 有值就顯示趨勢；下一次一般讀取會清掉
+    var trendSelected: Int?
 
     private func client(_ ip: String) throws -> ModbusClient {
         guard let host = IPv4.parse(ip) else { throw ModbusError.invalid(String(localized: "主機必須是 IPv4 位址")) }
@@ -239,6 +246,7 @@ struct WalkRow: Identifiable {
 
     func read(ip: String) async {
         state = .running
+        trend = nil
         do {
             guard (0...65535).contains(start) else { throw ModbusError.invalid(String(localized: "位址要在 0～65535")) }
             let c = try client(ip), table = table, unit = unit, start = start, count = count
@@ -255,6 +263,49 @@ struct WalkRow: Identifiable {
 
     func reformat() {
         rows = (lastTable.isBits ? ModbusFormat.uint16 : format).rows(lastRegs, start: lastStart, wordSwap: wordSwap)
+    }
+
+    /// 每隔 pollInterval 重讀同一段位址，直到被停止；讀取失敗只記次數，不中斷
+    func poll(ip: String) async {
+        let started = Date()
+        do {
+            guard (0...65535).contains(start) else { throw ModbusError.invalid(String(localized: "位址要在 0～65535")) }
+            let c = try client(ip), table = table, unit = unit, start = start, count = count
+            let fmt = table.isBits ? ModbusFormat.uint16 : format, swap = wordSwap
+            var tr = ModbusTrend(addresses: fmt.rows([UInt16](repeating: 0, count: count), start: start, wordSwap: swap).map(\.address))
+            trend = tr
+            if trendSelected.map({ $0 >= tr.addresses.count }) ?? true { trendSelected = 0 }
+            isPolling = true
+            defer { isPolling = false }
+            lastStart = start
+            lastTable = table
+            while !Task.isCancelled {
+                let t = Date()
+                // ponytail: 同一個 ModbusClient 會保持連線，斷線時下一次請求自動重連
+                if let regs = try? await background({ try c.read(table, unit: unit, start: UInt16(start), count: count)}) {
+                    lastRegs = regs
+                    reformat()
+                    tr.record(t, regs: regs, rows: fmt.rows(regs, start: start, wordSwap: swap))
+                } else {
+                    tr.record(t, regs: nil, rows: nil)
+                }
+                trend = tr
+                state = .running
+                let wait = pollInterval - Date().timeIntervalSince(t)
+                if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+            }
+            state = .done(String(localized: "已停止輪詢 · 共 \(tr.total) 次 · 讀取失敗 \(tr.failures) 次 · \(elapsed(since: started))"))
+        } catch {
+            state = .failed(error.localizedDescription)
+        }
+    }
+
+    func exportTrendCSV() {
+        guard let trend else { return }
+        do {
+            try saveCSV(name: "modbus-poll.csv", header: String(localized: "時間,位址,原始值,值").components(separatedBy: ","),
+                        rows: trend.csvRows(format: lastTable.isBits ? .uint16 : format, wordSwap: wordSwap, start: lastStart))
+        } catch { state = .failed(error.localizedDescription) }
     }
 
     /// 多筆寫入：解析後交給對話框確認
@@ -392,10 +443,12 @@ struct HostPageView: View {
                 .help("⌘1 Port · ⌘2 SNMP · ⌘3 Modbus")
                 Spacer(minLength: 8)
                 if s.busy {
-                    Button("停止", systemImage: "stop.fill", action: s.stop)
+                    Button(s.modbus.isPolling ? LocalizedStringKey("停止輪詢") : "停止", systemImage: "stop.fill", action: s.stop)
                         .fixedSize()
                 } else {
-                    Button { model.run(key: key) } label: { Label(s.step.runTitle, systemImage: "play.fill") }
+                    Button { model.run(key: key) } label: {
+                        Label(s.step == .modbus && s.modbus.polling ? LocalizedStringKey("開始輪詢") : s.step.runTitle, systemImage: "play.fill")
+                    }
                         .buttonStyle(AccentButtonStyle())
                         .fixedSize()
                         .help("執行目前這個工具（⌘↩）；在「所有主機」的指令列可以打 \(s.step.command) \(tail)")
@@ -433,7 +486,8 @@ struct HostPageView: View {
                     .alternatingRowBackgrounds(.disabled)
                     .stepFrame()
                 case .snmp: SNMPResults(step: s.snmp, search: search, ip: h.ip)
-                case .modbus: ModbusResults(step: s.modbus, search: search)
+                case .modbus:
+                    if let trend = s.modbus.trend { ModbusTrendView(step: s.modbus, trend: trend) } else { ModbusResults(step: s.modbus, search: search) }
                 }
             }
             .frame(maxHeight: .infinity, alignment: .top)
@@ -443,9 +497,13 @@ struct HostPageView: View {
 
     private func state(_ s: HostSession) -> StepState {
         switch s.step {
-        case .ports: s.portState
-        case .snmp: s.snmp.state
-        case .modbus: s.modbus.state
+        case .ports: return s.portState
+        case .snmp: return s.snmp.state
+        case .modbus:
+            if s.modbus.isPolling, let t = s.modbus.trend {
+                return .progress(String(localized: "輪詢中 · 每 \(ModbusTrendView.label(s.modbus.pollInterval)) · 第 \(t.total) 次 · 讀取失敗 \(t.failures) 次"))
+            }
+            return s.modbus.state
         }
     }
 
@@ -476,6 +534,9 @@ struct ToolStatus: View {
             case .running:
                 ProgressView().controlSize(.small)
                 Text("執行中…").foregroundStyle(Theme.accent)
+            case .progress(let s):
+                ProgressView().controlSize(.small)
+                Text(s).foregroundStyle(Theme.accent)
             case .done(let s):
                 Text("✓ " + s).foregroundStyle(.green)
             case .idle, .failed:
@@ -642,7 +703,7 @@ struct ModbusResults: View {
                 if writable {
                     Button("寫入所選位址…") { writing = true }
                         .controlSize(.small)
-                        .disabled(selection == nil)
+                        .disabled(selection == nil || step.isPolling)
                         .help("先在表格選一列；也可以在那一列按右鍵")
                         .popover(isPresented: $writing, arrowEdge: .bottom) {
                             if let address = selection {
@@ -822,6 +883,19 @@ struct StepInspector: View {
         .onChange(of: mb.format) { mb.reformat() }
         .onChange(of: mb.wordSwap) { mb.reformat() }
         Section {
+            Toggle("重複讀取並畫趨勢", isOn: $mb.polling).disabled(session.busy)
+            Picker("間隔", selection: $mb.pollInterval) {
+                ForEach([0.25, 0.5, 1, 5], id: \.self) { Text(verbatim: ModbusTrendView.label($0)).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .disabled(!mb.polling || mb.isPolling)
+        } header: {
+            Text("輪詢")
+        } footer: {
+            Text("沿用同一個連線重複讀取；每個位址保留最近 10,000 筆。讀取失敗不會停止，只會累計次數。").foregroundStyle(.secondary)
+                .multilineTextAlignment(.leading)
+        }
+        Section {
             DisclosureGroup("多筆寫入") {
                 Picker("寫入目標", selection: $mb.writeTarget) {
                     ForEach(ModbusStep.WriteTarget.allCases, id: \.self) { Text(verbatim: $0.rawValue) }
@@ -830,10 +904,10 @@ struct StepInspector: View {
                 TextField("值", text: $mb.writeText, prompt: Text(mb.writeTarget == .coils ? LocalizedStringKey("0/1，逗號分隔") : "逗號分隔，可用 0x")).formRow("值")
                 Toggle("我了解寫入會直接改變設備狀態", isOn: $mb.writeArmed)
                 Button("寫入…", role: .destructive) { mb.prepareWrite() }
-                    .disabled(!mb.writeArmed || mb.writeText.isEmpty)
+                    .disabled(!mb.writeArmed || mb.writeText.isEmpty || mb.isPolling)
             }
         } footer: {
-            Text("單一位址可以在結果表格選一列，按「寫入所選位址…」").foregroundStyle(.secondary)
+            Text(mb.isPolling ? LocalizedStringKey("輪詢中不能寫入，按「停止輪詢」後再寫。") : "單一位址可以在結果表格選一列，按「寫入所選位址…」").foregroundStyle(.secondary)
                 .multilineTextAlignment(.leading)
         }
         Section {

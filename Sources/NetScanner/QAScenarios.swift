@@ -339,6 +339,46 @@ import SwiftUI
                 quality.selected = IPv4.parse("192.168.1.23")
                 selection.wrappedValue = .quality
             },
+            Scenario(id: "20a-modbus-poll", title: "Modbus 輪詢中（本機測試伺服器）",
+                     expect: "執行鈕是「停止輪詢」；狀態行「輪詢中 · 每 250 ms · 第 N 次 · 讀取失敗 0 次」；上方是位址 0 的趨勢大圖，下方 8 列各有小趨勢圖；右側「輪詢」開關打開、多筆寫入的說明改成「輪詢中不能寫入」。") {
+                if let w = mainWindow() { w.setContentSize(NSSize(width: 1100, height: 720)) }
+                let ip = IPv4.parse("127.0.0.1")!
+                if model.hosts[ip] == nil { model.hosts[ip] = ScanHost(ipValue: ip) }
+                let key = model.hosts[ip]!.favoriteKey
+                let s = model.session(for: key)
+                s.step = .modbus
+                s.modbus.port = UInt16(ProcessInfo.processInfo.environment["NETSCAN_QA_MODBUS_PORT"] ?? "15020") ?? 15020
+                s.modbus.table = .holdingRegisters
+                s.modbus.start = 0
+                s.modbus.count = 8
+                s.modbus.format = .uint16
+                s.modbus.polling = true
+                s.modbus.pollInterval = 0.25
+                showInspector.wrappedValue = true
+                selection.wrappedValue = .host(key)
+                model.run(key: key)
+                try? await Task.sleep(for: .seconds(6))
+            },
+            Scenario(id: "20b-modbus-trend", title: "Modbus 輪詢：5 分鐘的趨勢",
+                     expect: "停止後保留趨勢；大圖是位址 4，中段掉到約 900，有淡橙色讀取失敗直條；各列小圖各自縮放；狀態行「已停止輪詢」。") {
+                let ip = IPv4.parse("127.0.0.1")!
+                let s = model.session(for: model.hosts[ip]!.favoriteKey)
+                s.stop()
+                try? await Task.sleep(for: .milliseconds(600))
+                var tr = ModbusTrend(addresses: Array(0..<8))
+                let now = Date()
+                for i in 0..<600 {
+                    let t = now.addingTimeInterval(Double(i - 599) * 0.5)
+                    if [240, 241, 500].contains(i) { tr.record(t, regs: nil, rows: nil); continue }
+                    func r(_ a: Double) -> Double { Double.random(in: -a...a) }
+                    let v: [Double] = [235 + 15 * sin(Double(i) / 90) + r(2), 1013 + r(3), 1200 + Double(i / 8), (360..<420).contains(i) ? 0 : 1,
+                                       (470..<490).contains(i) ? 900 + r(20) : 1450 + r(8), 52 + 4 * sin(Double(i) / 40) + r(1), i >= 495 ? 3 : 0, 2205 + r(5)]
+                    let regs = v.map { UInt16(max(0, $0.rounded())) }
+                    tr.record(t, regs: regs, rows: ModbusFormat.uint16.rows(regs, start: 0, wordSwap: false))
+                }
+                s.modbus.trend = tr
+                s.modbus.trendSelected = 4
+            },
             Scenario(id: "19c-quality-narrow", title: "連線品質：視窗縮到最小",
                      expect: "視窗 1000×600：表格八個欄位（位址到狀態）都看得到，沒有被切掉的欄。") {
                 if let w = mainWindow() { w.setContentSize(NSSize(width: 1000, height: 600)) }

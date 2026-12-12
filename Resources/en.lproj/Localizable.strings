@@ -491,3 +491,22 @@
 "連線品質" = "Connection Quality";
 "過濾名稱、IP" = "Filter by name, IP";
 "scan 網段 · ports 22,80 · open .10 · snmp .30 · modbus .21 · ping .40 · wake .20 · stop；其他文字會過濾列表" = "scan range · ports 22,80 · open .10 · snmp .30 · modbus .21 · ping .40 · wake .20 · stop; any other text filters the list";
+
+"停止輪詢" = "Stop Polling";
+"開始輪詢" = "Start Polling";
+"重複讀取並畫趨勢" = "Poll and chart trends";
+"間隔" = "Interval";
+"輪詢" = "Polling";
+"沿用同一個連線重複讀取；每個位址保留最近 10,000 筆。讀取失敗不會停止，只會累計次數。" = "Reads repeatedly over the same connection and keeps the latest 10,000 samples per address. Failed reads don't stop polling; they're counted.";
+"輪詢中不能寫入，按「停止輪詢」後再寫。" = "Writing is disabled while polling. Click Stop Polling first.";
+"按「讀取」回到一般讀取；關掉右側「輪詢」開關，執行鈕就只讀一次。" = "Turn off Polling in the inspector to go back to a single Read.";
+"輪詢中 · 每 %@ · 第 %lld 次 · 讀取失敗 %lld 次" = "Polling · every %@ · read %lld · %lld failed";
+"已停止輪詢 · 共 %lld 次 · 讀取失敗 %lld 次 · %@" = "Polling stopped · %lld reads · %lld failed · %@";
+"時間,位址,原始值,值" = "Time,Address,Raw,Value";
+"最新" = "Latest";
+"趨勢 · 5 分鐘" = "Trend · 5 min";
+"變化" = "Change";
+"位址 %lld 最近 5 分鐘的值" = "Values of address %lld over the last 5 minutes";
+"淡橙色直條＝那次讀取失敗（逾時或例外）。點下面表格的一列可以換一個位址。" = "Light orange bars mark failed reads (timeout or exception). Click a row below to switch addresses.";
+"最小" = "Min";
+"最大" = "Max";
