@@ -14,6 +14,7 @@ import Testing
     #expect(try Command.parse(".10", base: base) == .open(ip: "192.168.1.10", tool: nil))
     #expect(try Command.parse("snmp 10.1.2.3", base: base) == .open(ip: "10.1.2.3", tool: .snmp))
     #expect(try Command.parse("modbus .21", base: base) == .open(ip: "192.168.1.21", tool: .modbus))
+    #expect(try Command.parse("trace 10.20.5.40", base: base) == .open(ip: "10.20.5.40", tool: .trace))
     #expect(try Command.parse("port .5", base: base) == .open(ip: "192.168.1.5", tool: .ports))
     #expect(try Command.parse("ping .40", base: base) == .ping("192.168.1.40"))
     #expect(try Command.parse("wake .20", base: base) == .wake("192.168.1.20"))

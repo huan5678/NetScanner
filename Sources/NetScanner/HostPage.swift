@@ -73,16 +73,16 @@ enum StepState: Equatable {
 @Observable @MainActor final class HostSession {
     /// 三個獨立的工具，各自執行，沒有先後順序
     enum Step: Int, CaseIterable {
-        case ports = 1, snmp, modbus
+        case ports = 1, snmp, modbus, trace
         var title: LocalizedStringKey {
-            switch self { case .ports: "Port"; case .snmp: "SNMP"; case .modbus: "Modbus" }
+            switch self { case .ports: "Port"; case .snmp: "SNMP"; case .modbus: "Modbus"; case .trace: "Trace" }
         }
         var runTitle: LocalizedStringKey {
-            switch self { case .ports: "掃描 Port"; case .snmp: "開始 Walk"; case .modbus: "讀取" }
+            switch self { case .ports: "掃描 Port"; case .snmp: "開始 Walk"; case .modbus: "讀取"; case .trace: "開始追蹤" }
         }
         /// 「所有主機」指令列上對應的指令
         var command: String {
-            switch self { case .ports: "port"; case .snmp: "snmp"; case .modbus: "modbus" }
+            switch self { case .ports: "port"; case .snmp: "snmp"; case .modbus: "modbus"; case .trace: "trace" }
         }
     }
 
@@ -92,6 +92,7 @@ enum StepState: Equatable {
     var editingSNMP = false     // SNMP 連線設定視窗是否開著
     let snmp = SNMPStep()
     let modbus = ModbusStep()
+    let trace = TraceStep()
     private(set) var task: Task<Void, Never>?
 
     var busy: Bool { task != nil }
@@ -234,6 +235,25 @@ struct WalkRow: Identifiable {
     private(set) var isPolling = false
     var trend: ModbusTrend?          // 有值就顯示趨勢；下一次一般讀取會清掉
     var trendSelected: Int?
+    // 位址標籤：依「主機 + 讀取時的 Unit ID + 資料表」記住
+    var labelHost = ""
+    var labels: [Int: ModbusLabel] = [:]
+    var labelAddress: Int?           // 設定欄正在編輯的位址（跟著表格選取）
+    private(set) var lastUnit: UInt8 = 1
+
+    func loadLabels() {
+        labels = labelHost.isEmpty ? [:] : ModbusLabels.load(host: labelHost, unit: lastUnit, table: lastTable)
+    }
+
+    func setLabel(_ label: ModbusLabel?, at address: Int) {
+        labels[address] = label
+        ModbusLabels.save(labels, host: labelHost, unit: lastUnit, table: lastTable)
+    }
+
+    /// 這個位址最近一次讀到的原始數字（給設定欄預覽換算）
+    func latestRaw(_ address: Int) -> Double? {
+        rows.first { $0.address == address }.flatMap(ModbusTrend.number)
+    }
 
     private func client(_ ip: String) throws -> ModbusClient {
         guard let host = IPv4.parse(ip) else { throw ModbusError.invalid(String(localized: "主機必須是 IPv4 位址")) }
@@ -254,6 +274,8 @@ struct WalkRow: Identifiable {
             lastRegs = regs
             lastStart = start
             lastTable = table
+            lastUnit = unit
+            loadLabels()
             reformat()
             state = .done(String(localized: "讀到 \(regs.count) 個值 · unit \(String(unit))"))
         } catch {
@@ -279,6 +301,8 @@ struct WalkRow: Identifiable {
             defer { isPolling = false }
             lastStart = start
             lastTable = table
+            lastUnit = unit
+            loadLabels()
             while !Task.isCancelled {
                 let t = Date()
                 // ponytail: 同一個 ModbusClient 會保持連線，斷線時下一次請求自動重連
@@ -303,8 +327,8 @@ struct WalkRow: Identifiable {
     func exportTrendCSV() {
         guard let trend else { return }
         do {
-            try saveCSV(name: "modbus-poll.csv", header: String(localized: "時間,位址,原始值,值").components(separatedBy: ","),
-                        rows: trend.csvRows(format: lastTable.isBits ? .uint16 : format, wordSwap: wordSwap, start: lastStart))
+            try saveCSV(name: "modbus-poll.csv", header: String(localized: "時間,位址,原始值,值,名稱,換算值").components(separatedBy: ","),
+                        rows: trend.csvRows(format: lastTable.isBits ? .uint16 : format, wordSwap: wordSwap, start: lastStart, labels: labels))
         } catch { state = .failed(error.localizedDescription) }
     }
 
@@ -387,7 +411,10 @@ struct HostPageView: View {
         if let h = model.host(for: key) {
             let s = model.session(for: key)
             page(h, s)
-                .task { await s.snmp.load(account: key) }
+                .task {
+                    if s.modbus.labelHost != key { s.modbus.labelHost = key; s.modbus.loadLabels() }
+                    await s.snmp.load(account: key)
+                }
                 .sheet(isPresented: Binding(get: { s.editingSNMP }, set: { s.editingSNMP = $0 })) {
                     SNMPSettingsSheet(step: s.snmp, hostName: h.name ?? h.ip) { s.snmp.forget(account: key) }
                 }
@@ -440,10 +467,10 @@ struct HostPageView: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .fixedSize()
-                .help("⌘1 Port · ⌘2 SNMP · ⌘3 Modbus")
+                .help("⌘1 Port · ⌘2 SNMP · ⌘3 Modbus · ⌘4 Trace")
                 Spacer(minLength: 8)
                 if s.busy {
-                    Button(s.modbus.isPolling ? LocalizedStringKey("停止輪詢") : "停止", systemImage: "stop.fill", action: s.stop)
+                    Button(s.modbus.isPolling ? LocalizedStringKey("停止輪詢") : s.trace.isTracing ? "停止追蹤" : "停止", systemImage: "stop.fill", action: s.stop)
                         .fixedSize()
                 } else {
                     Button { model.run(key: key) } label: {
@@ -488,6 +515,7 @@ struct HostPageView: View {
                 case .snmp: SNMPResults(step: s.snmp, search: search, ip: h.ip)
                 case .modbus:
                     if let trend = s.modbus.trend { ModbusTrendView(step: s.modbus, trend: trend) } else { ModbusResults(step: s.modbus, search: search) }
+                case .trace: TraceResults(step: s.trace)
                 }
             }
             .frame(maxHeight: .infinity, alignment: .top)
@@ -504,6 +532,11 @@ struct HostPageView: View {
                 return .progress(String(localized: "輪詢中 · 每 \(ModbusTrendView.label(s.modbus.pollInterval)) · 第 \(t.total) 次 · 讀取失敗 \(t.failures) 次"))
             }
             return s.modbus.state
+        case .trace:
+            if s.trace.isTracing, s.trace.continuous, s.trace.rounds > 0 {
+                return .progress(String(localized: "持續追蹤中 · 每 \(Int(s.trace.interval)) 秒 · 第 \(s.trace.rounds) 輪"))
+            }
+            return s.trace.state
         }
     }
 
@@ -519,6 +552,8 @@ struct HostPageView: View {
             let open = h.ports.contains { $0.port == 502 && $0.transport == .tcp }
             return open ? "\(s.modbus.table.rawValue) \(s.modbus.start)–\(s.modbus.start + s.modbus.count - 1) · unit \(s.modbus.unit)"
                 : String(localized: "沒偵測到 502/tcp，仍可執行")
+        case .trace:
+            return s.trace.continuous ? String(localized: "持續追蹤 · 每 \(Int(s.trace.interval)) 秒") : String(localized: "只跑一輪")
         }
     }
 }
@@ -715,9 +750,14 @@ struct ModbusResults: View {
             HStack(alignment: .top, spacing: 12) {
                 Table(Array(shown.page(page, size: pageSize)), selection: $selection) {
                     TableColumn("位址") { r in Text(String(r.address)).font(Theme.mono(13, .bold)) }.width(min: 50, ideal: 70)
+                    TableColumn("名稱") { r in LabelName(label: step.labels[r.address]) }.width(min: 70, ideal: 110)
                     TableColumn("原始值") { r in Text(r.raw).font(Theme.mono(12)).foregroundStyle(.secondary) }.width(min: 80, ideal: 130)
-                    TableColumn("值") { r in Text(r.value).textSelection(.enabled) }
+                    TableColumn("值") { r in
+                        Text(step.labels[r.address].flatMap { l in ModbusTrend.number(r).map { l.withUnit(l.format($0)) } } ?? r.value)
+                            .textSelection(.enabled)
+                    }
                 }
+                .onChange(of: selection) { if let a = selection { step.labelAddress = a } }
                 .contextMenu(forSelectionType: ModbusFormat.Row.ID.self) { ids in
                     if writable, let id = ids.first {
                         Button("寫入這個位址…") { selection = id; writing = true }
@@ -800,6 +840,7 @@ struct StepInspector: View {
             case .ports: portsForm
             case .snmp: snmpForm
             case .modbus: modbusForm
+            case .trace: TraceForm(step: session.trace, busy: session.busy)
             }
         }
         .formStyle(.grouped)
@@ -882,6 +923,9 @@ struct StepInspector: View {
         }
         .onChange(of: mb.format) { mb.reformat() }
         .onChange(of: mb.wordSwap) { mb.reformat() }
+        if let a = mb.labelAddress, !mb.lastTable.isBits, !mb.rows.isEmpty {
+            LabelEditor(step: mb, address: a)
+        }
         Section {
             Toggle("重複讀取並畫趨勢", isOn: $mb.polling).disabled(session.busy)
             Picker("間隔", selection: $mb.pollInterval) {
@@ -917,6 +961,84 @@ struct StepInspector: View {
                 Button("裝置識別") { session.perform { await mb.identify(ip: ip) } }.disabled(session.busy)
             }
         }
+    }
+}
+
+// MARK: Modbus 位址標籤
+
+/// 表格的名稱欄：沒有標籤時提示可以加
+struct LabelName: View {
+    let label: ModbusLabel?
+    var body: some View {
+        if let n = label?.name, !n.isEmpty { Text(n) } else { Text("＋ 加標籤").foregroundStyle(.secondary) }
+    }
+}
+
+extension ModbusLabel {
+    func withUnit(_ s: String) -> String { unit.isEmpty ? s : "\(s) \(unit)" }
+}
+
+/// 設定欄：編輯表格選取那個位址的標籤
+struct LabelEditor: View {
+    @Bindable var step: ModbusStep
+    let address: Int
+    @State private var name = ""
+    @State private var scale = ""
+    @State private var offset = ""
+    @State private var unit = ""
+    @State private var error: String?
+
+    private var preview: String {
+        guard let raw = step.latestRaw(address) else { return "" }
+        let rawText = ModbusTrendView.number(raw)
+        guard let l = try? ModbusLabel.parse(name: name, scale: scale, offset: offset, unit: unit) else {
+            return String(localized: "原始 \(rawText)（沒有換算）")
+        }
+        return String(localized: "原始 \(rawText) → \(l.withUnit(l.format(raw)))")
+    }
+
+    var body: some View {
+        Section {
+            TextField("名稱", text: $name, prompt: Text("例如 溫度")).formRow("名稱")
+            TextField("倍率", text: $scale, prompt: Text(verbatim: "1")).font(.body.monospaced()).formRow("倍率")
+            TextField("偏移", text: $offset, prompt: Text(verbatim: "0")).font(.body.monospaced()).formRow("偏移")
+            TextField("單位", text: $unit, prompt: Text("例如 °C")).formRow("單位")
+            Text(verbatim: preview).font(Theme.mono(12)).textSelection(.enabled)
+            if let error { Text(error).font(.callout).foregroundStyle(Theme.accent) }
+            HStack {
+                Spacer()
+                Button("清除標籤") { step.setLabel(nil, at: address); load() }
+                    .disabled(step.labels[address] == nil)
+                Button("套用") { apply() }.buttonStyle(AccentButtonStyle())
+            }
+        } header: {
+            HStack {
+                Text("標籤 · 位址 \(String(address))")
+                Spacer()
+                Text(step.labels[address] == nil ? LocalizedStringKey("還沒有標籤") : "已儲存").foregroundStyle(.secondary)
+            }
+        } footer: {
+            Text("值 ＝ 原始值 × 倍率 ＋ 偏移。標籤記在這台主機的這個 Unit ID 與資料表，下次讀取會自動套用。").foregroundStyle(.secondary)
+                .multilineTextAlignment(.leading)
+        }
+        .onChange(of: address, initial: true) { load() }
+        .onChange(of: step.labels[address]) { load() }   // 重新讀取或換了 unit 時帶入那一組的標籤
+    }
+
+    private func load() {
+        let l = step.labels[address]
+        name = l?.name ?? ""
+        scale = l.map { String($0.scale) } ?? ""
+        offset = l.map { $0.offset == 0 ? "" : String($0.offset) } ?? ""
+        unit = l?.unit ?? ""
+        error = nil
+    }
+
+    private func apply() {
+        do {
+            step.setLabel(try ModbusLabel.parse(name: name, scale: scale, offset: offset, unit: unit), at: address)
+            error = nil
+        } catch { self.error = error.localizedDescription }
     }
 }
 
