@@ -276,6 +276,7 @@ enum SidebarItem: Hashable {
             case .ports: await rescan(key: key, session: s)
             case .snmp: await s.snmp.run(ip: ip, account: key)
             case .modbus: s.modbus.polling ? await s.modbus.poll(ip: ip) : await s.modbus.read(ip: ip)
+            case .trace: await s.trace.run(ip: ip)
             }
         }
     }
@@ -727,6 +728,7 @@ struct AllHostsView: View {
                     case .ports: .ports
                     case .snmp: .snmp
                     case .modbus: .modbus
+                    case .trace: .trace
                     }
                     model.run(key: key)
                 }

@@ -367,19 +367,102 @@ public struct ModbusTrend: Sendable {
     }
 
     public func stats(_ index: Int, since: Date) -> Stats? {
-        let v = series(index, since: since).compactMap(\.v)
+        Self.stats(series(index, since: since).compactMap(\.v))
+    }
+
+    public static func stats(_ v: [Double]) -> Stats? {
         guard let first = v.first, let last = v.last else { return nil }
         return Stats(min: v.min()!, max: v.max()!, avg: v.reduce(0, +) / Double(v.count), first: first, last: last)
     }
 
-    /// CSV：每次讀取、每個位址一列；失敗的那次每個位址各一列空值
-    public func csvRows(format: ModbusFormat, wordSwap: Bool, start: Int) -> [[String]] {
+    /// CSV：每次讀取、每個位址一列；失敗的那次每個位址各一列空值。
+    /// 欄位：時間、位址、原始值、值、名稱、換算值（沒有標籤的位址後兩欄留空）
+    public func csvRows(format: ModbusFormat, wordSwap: Bool, start: Int, labels: [Int: ModbusLabel] = [:]) -> [[String]] {
         let iso = ISO8601DateFormatter()
         iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return reads.flatMap { r -> [[String]] in
             let t = iso.string(from: r.t)
-            guard let regs = r.regs else { return addresses.map { [t, String($0), "", ""] } }
-            return format.rows(regs, start: start, wordSwap: wordSwap).map { [t, String($0.address), $0.raw, $0.value] }
+            guard let regs = r.regs else { return addresses.map { [t, String($0), "", "", labels[$0]?.name ?? "", ""] } }
+            return format.rows(regs, start: start, wordSwap: wordSwap).map { row in
+                let l = labels[row.address]
+                let scaled = l.flatMap { l in Self.number(row).map { l.plain($0) } } ?? ""
+                return [t, String(row.address), row.raw, row.value, l?.name ?? "", scaled]
+            }
         }
+    }
+}
+
+// MARK: - 位址標籤
+
+/// 位址的名稱與換算：值 ＝ 原始值 × 倍率 ＋ 偏移
+public struct ModbusLabel: Codable, Equatable, Sendable {
+    public var name: String
+    public var scale: Double
+    public var offset: Double
+    public var unit: String
+
+    public init(name: String, scale: Double = 1, offset: Double = 0, unit: String = "") {
+        self.name = name
+        self.scale = scale
+        self.offset = offset
+        self.unit = unit
+    }
+
+    public func apply(_ raw: Double) -> Double { raw * scale + offset }
+
+    /// 小數位數跟著倍率與偏移走：×0.1 顯示 1 位、×0.01 顯示 2 位
+    public var decimals: Int { max(Self.fractionDigits(scale), Self.fractionDigits(offset)) }
+
+    static func fractionDigits(_ x: Double) -> Int {
+        // ponytail: 用 Swift 的最短十進位表示數小數位；科學記號（很小的倍率）直接給 6 位
+        let s = String(x)
+        if s.contains("e") { return 6 }
+        guard let dot = s.firstIndex(of: ".") else { return 0 }
+        let frac = s[s.index(after: dot)...]
+        return frac == "0" ? 0 : min(frac.count, 6)
+    }
+
+    /// 換算後的數字，依目前語系加千分位（不含單位）
+    public func format(_ raw: Double) -> String {
+        apply(raw).formatted(.number.precision(.fractionLength(decimals)))
+    }
+
+    /// 給 CSV 用：不加千分位、小數點固定是「.」
+    public func plain(_ raw: Double) -> String {
+        String(format: "%.\(decimals)f", apply(raw))
+    }
+
+    /// 設定欄四個欄位的文字；全部留白代表沒有標籤（回傳 nil）
+    public static func parse(name: String, scale: String, offset: String, unit: String) throws -> ModbusLabel? {
+        let t = { (s: String) in s.trimmingCharacters(in: .whitespaces) }
+        let (n, sc, of, u) = (t(name), t(scale), t(offset), t(unit))
+        if n.isEmpty && sc.isEmpty && of.isEmpty && u.isEmpty { return nil }
+        guard let scaleV = sc.isEmpty ? 1 : Double(sc), scaleV.isFinite else {
+            throw ModbusError.invalid(String(localized: "倍率要是數字，例如 0.1"))
+        }
+        guard let offsetV = of.isEmpty ? 0 : Double(of), offsetV.isFinite else {
+            throw ModbusError.invalid(String(localized: "偏移要是數字，例如 -40"))
+        }
+        return ModbusLabel(name: n, scale: scaleV, offset: offsetV, unit: u)
+    }
+}
+
+/// 標籤依「主機 + Unit ID + 資料表」存在 UserDefaults；主機 key 跟最愛一樣（MAC，沒有 MAC 用 ip:）
+public enum ModbusLabels {
+    static func key(host: String, unit: UInt8, table: ModbusTable) -> String {
+        "modbusLabels.\(host).\(unit).\(table.rawValue)"
+    }
+
+    public static func load(host: String, unit: UInt8, table: ModbusTable, defaults: UserDefaults = .standard) -> [Int: ModbusLabel] {
+        guard let data = defaults.data(forKey: key(host: host, unit: unit, table: table)),
+              let m = try? JSONDecoder().decode([String: ModbusLabel].self, from: data) else { return [:] }
+        return Dictionary(uniqueKeysWithValues: m.compactMap { k, v in Int(k).map { ($0, v) } })
+    }
+
+    public static func save(_ labels: [Int: ModbusLabel], host: String, unit: UInt8, table: ModbusTable, defaults: UserDefaults = .standard) {
+        let k = key(host: host, unit: unit, table: table)
+        guard !labels.isEmpty else { return defaults.removeObject(forKey: k) }
+        let m = Dictionary(uniqueKeysWithValues: labels.map { (String($0.key), $0.value) })
+        defaults.set(try? JSONEncoder().encode(m), forKey: k)
     }
 }

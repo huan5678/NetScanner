@@ -194,9 +194,42 @@ func liveModbus() throws {
 
     let csv = tr.csvRows(format: .uint16, wordSwap: false, start: 100)
     #expect(csv.count == 6)
-    #expect(csv[0].suffix(3) == ["100", "000A", "10"])
-    #expect(csv[2].suffix(3) == ["100", "", ""])   // 失敗的那次留空
+    #expect(Array(csv[0][1...]) == ["100", "000A", "10", "", ""])
+    #expect(Array(csv[2][1...]) == ["100", "", "", "", ""])   // 失敗的那次留空
+
+    let labeled = tr.csvRows(format: .uint16, wordSwap: false, start: 100, labels: [100: ModbusLabel(name: "溫度", scale: 0.1, unit: "°C")])
+    #expect(Array(labeled[0][1...]) == ["100", "000A", "10", "溫度", "1.0"])
+    #expect(Array(labeled[1][1...]) == ["101", "0001", "1", "", ""])   // 沒有標籤的位址後兩欄留空
+    #expect(Array(labeled[2][1...]) == ["100", "", "", "溫度", ""])
 
     for i in 0..<(ModbusTrend.keep + 5) { tr.record(t0.addingTimeInterval(Double(10 + i)), regs: [1, 1], rows: fmt.rows([1, 1], start: 100, wordSwap: false)) }
     #expect(tr.reads.count == ModbusTrend.keep)
+}
+
+@Test func modbusLabelConvertsAndParses() throws {
+    let t = ModbusLabel(name: "溫度", scale: 0.1, unit: "°C")
+    #expect(t.apply(235) == 23.5)
+    #expect(t.decimals == 1 && t.plain(235) == "23.5")
+    #expect(ModbusLabel(name: "電流", scale: 0.01).decimals == 2)
+    #expect(ModbusLabel(name: "轉速").decimals == 0)
+    #expect(ModbusLabel(name: "溫度", scale: 0.1, offset: -40).plain(650) == "25.0")
+    #expect(ModbusLabel(name: "x", scale: 0.25).decimals == 2)
+
+    #expect(try ModbusLabel.parse(name: " ", scale: "", offset: "", unit: "") == nil)   // 全部留白 = 沒有標籤
+    #expect(try ModbusLabel.parse(name: "壓力", scale: "", offset: "", unit: "kPa") == ModbusLabel(name: "壓力", unit: "kPa"))
+    #expect(try ModbusLabel.parse(name: "", scale: "0.1", offset: "-40", unit: "") == ModbusLabel(name: "", scale: 0.1, offset: -40))
+    #expect(throws: ModbusError.self) { try ModbusLabel.parse(name: "a", scale: "abc", offset: "", unit: "") }
+    #expect(throws: ModbusError.self) { try ModbusLabel.parse(name: "a", scale: "1", offset: "x", unit: "") }
+}
+
+@Test func modbusLabelsSaveAndLoadPerHostUnitTable() throws {
+    let d = try #require(UserDefaults(suiteName: "modbus-labels-test"))
+    defer { d.removePersistentDomain(forName: "modbus-labels-test") }
+    let labels = [0: ModbusLabel(name: "溫度", scale: 0.1, unit: "°C"), 4: ModbusLabel(name: "轉速", unit: "rpm")]
+    ModbusLabels.save(labels, host: "AA:BB:CC:DD:EE:FF", unit: 1, table: .holdingRegisters, defaults: d)
+    #expect(ModbusLabels.load(host: "AA:BB:CC:DD:EE:FF", unit: 1, table: .holdingRegisters, defaults: d) == labels)
+    #expect(ModbusLabels.load(host: "AA:BB:CC:DD:EE:FF", unit: 2, table: .holdingRegisters, defaults: d).isEmpty)
+    #expect(ModbusLabels.load(host: "AA:BB:CC:DD:EE:FF", unit: 1, table: .inputRegisters, defaults: d).isEmpty)
+    ModbusLabels.save([:], host: "AA:BB:CC:DD:EE:FF", unit: 1, table: .holdingRegisters, defaults: d)
+    #expect(ModbusLabels.load(host: "AA:BB:CC:DD:EE:FF", unit: 1, table: .holdingRegisters, defaults: d).isEmpty)
 }

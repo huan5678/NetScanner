@@ -379,6 +379,66 @@ import SwiftUI
                 s.modbus.trend = tr
                 s.modbus.trendSelected = 4
             },
+            Scenario(id: "21a-modbus-labels", title: "Modbus 位址標籤：趨勢顯示換算後的值",
+                     expect: "表格多「名稱」欄：溫度、壓力…，位址 7 顯示「＋ 加標籤」；最新、最小、最大是換算後的值（23.x °C、101.x kPa）；大圖標題「位址 0 · 溫度」，數字後有 °C；右側「標籤 · 位址 0」顯示名稱、倍率 0.1、單位 °C 與「原始 … → … °C」預覽。") {
+                let ip = IPv4.parse("127.0.0.1")!
+                let s = model.session(for: model.hosts[ip]!.favoriteKey)
+                s.stop()
+                try? await Task.sleep(for: .milliseconds(600))
+                s.modbus.labels = [
+                    0: ModbusLabel(name: String(localized: "溫度"), scale: 0.1, unit: "°C"),
+                    1: ModbusLabel(name: String(localized: "壓力"), scale: 0.1, unit: "kPa"),
+                    2: ModbusLabel(name: String(localized: "計數器")),
+                    3: ModbusLabel(name: String(localized: "運轉")),
+                    4: ModbusLabel(name: String(localized: "轉速"), unit: "rpm"),
+                    5: ModbusLabel(name: String(localized: "流量"), scale: 0.1, unit: "L/min"),
+                    6: ModbusLabel(name: String(localized: "警報碼")),
+                ]
+                s.modbus.trendSelected = 0
+            },
+            Scenario(id: "21b-modbus-labels-read", title: "Modbus 位址標籤：一般讀取的表格",
+                     expect: "一般讀取結果的表格有「名稱」欄，「值」顯示換算後的值加單位；沒有標籤的位址照舊顯示原始格式。") {
+                let ip = IPv4.parse("127.0.0.1")!
+                let s = model.session(for: model.hosts[ip]!.favoriteKey)
+                s.modbus.trend = nil
+                s.modbus.labelAddress = 7
+            },
+            Scenario(id: "22a-trace-live", title: "Traceroute：實際追 1.1.1.1",
+                     expect: "主機頁 Trace 工具；狀態「持續追蹤中 · 每 1 秒 · 第 N 輪」；表格列出各跳的位址、掉封包、平均、最差與延遲長條；下方是選取那一跳的每輪延遲。") {
+                if let w = mainWindow() { w.setContentSize(NSSize(width: 1100, height: 760)) }
+                guard let key = try? model.openManualHost("1.1.1.1") else { return }
+                let s = model.session(for: key)
+                s.step = .trace
+                s.trace.interval = 1
+                s.trace.maxHops = 12
+                showInspector.wrappedValue = true
+                selection.wrappedValue = .host(key)
+                model.run(key: key)
+                try? await Task.sleep(for: .seconds(9))
+            },
+            Scenario(id: "22b-trace-demo", title: "Traceroute：第 3 跳開始變慢、第 4 跳不回應",
+                     expect: "大數字：6 跳、到目標平均約 4x ms、掉封包 2.8%、#3（橙色）；第 3 跳的長條與「+3x ms」是橙色；第 4 跳顯示「* * *」與「不回應」；下方是第 3 跳 36 輪的長條圖，偶爾有橙色尖峰，有一輪底部是深橙短條。") {
+                guard let key = try? model.openManualHost("1.1.1.1") else { return }
+                let s = model.session(for: key)
+                s.stop()
+                try? await Task.sleep(for: .milliseconds(800))
+                s.step = .trace
+                selection.wrappedValue = .host(key)
+                var seed: UInt64 = 7
+                func rnd() -> Double { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Double(seed >> 11) / Double(1 << 53) }
+                let rounds: [[Traceroute.Hop]] = (0..<36).map { i in
+                    let base = 30 + (rnd() - 0.5) * 8 + (rnd() < 0.14 ? 40 + rnd() * 45 : 0), lost = i == 22
+                    return [
+                        .init(n: 1, ip: "192.168.1.1", ms: 0.8 + rnd() * 0.5),
+                        .init(n: 2, ip: "10.0.0.1", ms: 1.4 + rnd()),
+                        .init(n: 3, ip: lost ? nil : "10.10.0.1", ms: lost ? nil : base),
+                        .init(n: 4, ip: nil, ms: nil),
+                        .init(n: 5, ip: lost ? nil : "10.20.0.1", ms: lost ? nil : base + 2.5 + rnd() * 0.6),
+                        .init(n: 6, ip: lost ? nil : "1.1.1.1", ms: lost ? nil : base + 3.2 + rnd() * 0.6),
+                    ]
+                }
+                s.trace.loadDemo(rounds, target: "1.1.1.1")
+            },
             Scenario(id: "19c-quality-narrow", title: "連線品質：視窗縮到最小",
                      expect: "視窗 1000×600：表格八個欄位（位址到狀態）都看得到，沒有被切掉的欄。") {
                 if let w = mainWindow() { w.setContentSize(NSSize(width: 1000, height: 600)) }

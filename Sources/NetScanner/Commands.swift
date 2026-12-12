@@ -72,6 +72,9 @@ struct AppCommands: Commands {
             Button("Modbus") { c?.selectStep(.modbus) }
                 .keyboardShortcut("3")
                 .disabled(c?.onHost != true)
+            Button("Traceroute") { c?.selectStep(.trace) }
+                .keyboardShortcut("4")
+                .disabled(c?.onHost != true)
 
             Divider()
 
