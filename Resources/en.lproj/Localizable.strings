@@ -418,3 +418,7 @@
 "這個版本沒有說明。" = "No release notes.";
 "檢查更新…" = "Check for Updates…";
 "自動檢查更新（每天最多一次）" = "Check for updates automatically (at most once a day)";
+"台新裝置" = "new devices";
+"查看新裝置 %@" = "Check new device %@";
+"新" = "NEW";
+"第一次在這個網路上看到這台裝置" = "First time this device has been seen on the network";

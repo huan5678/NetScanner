@@ -89,6 +89,10 @@ import SwiftUI
                      expect: "表格欄位都看得到；上方篩選有數量；底部有「按兩下一列打開主機頁」與匯出 CSV；左側列出主機。") {
                 await waitScan()
             },
+            Scenario(id: "05b-new-devices", title: "掃描結果有新裝置",
+                     expect: "大數字多一個橙色的「1 台新裝置」；那台主機的位址旁有橙色「新」；右側下一步第一個是「open .x 查看新裝置」。") {
+                if let h = model.sortedHosts.first { model.newKeys = [h.favoriteKey] }
+            },
             Scenario(id: "06-host-ports", title: "主機頁：Port",
                      expect: "上方是 Port｜SNMP｜Modbus 分段切換，旁邊只有一顆「▶ 掃描 Port」；下方是 Port 結果表格；右側設定欄只有這台的 port 欄位（有外框），底部沒有按鈕。") {
                 showInspector.wrappedValue = true

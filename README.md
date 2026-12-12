@@ -17,6 +17,7 @@
 - **匯入 MIB 檔**：在 SNMP 設定欄匯入設備廠商的 .mib，結果會改用 MIB 的名稱、列舉值（例如 up (1)）與說明。
 - **Modbus TCP**：掃描時對 502 port 讀取裝置識別（廠商、型號、版本）。在主機頁切到 Modbus：讀取 coils／discrete inputs／holding／input registers（UInt16、Int16、Hex、UInt32、Int32、Float32，32 位元可切換 word 順序）、寫入 coil 與 holding register（需先勾選確認，再經對話框確認，寫完自動讀回）、依你輸入的範圍掃描 unit ID、裝置識別。
 - **UDP port 掃描**：對 DNS（53）、NTP（123）、NetBIOS（137）、SNMP（161）、SSDP（1900）、mDNS（5353）送出各協定的查詢封包，有回應才列為開放。SNMP 會顯示裝置描述（sysDescr，community `public`）、SSDP 顯示 `Server:`，NetBIOS 回傳的 Windows 電腦名稱在查不到 DNS 名稱時會當作主機名稱。
+- **新裝置偵測**：App 會記住看過的每台裝置（MAC 或 IP），掃描完成後把第一次出現的主機標成橙色「新」，並多一個「台新裝置」大數字可點來只看它們。第一次掃描只記錄、不標示；停止的掃描不記錄。
 - **我的最愛**：主機加星號後會記住；以 MAC 位址辨識，DHCP 換了 IP 也對得上（沒有 MAC 時才用 IP）。
 - **本機連線**：用 `lsof` 列出本機哪些 port 在監聽、哪些連線正在使用；可選取一列結束佔用該 port 的程式。
 - **本機路由**：調整網路服務順序（決定哪張網卡負責對外），設定各服務的 DHCP／手動 IP，以及永久靜態路由（例如內部網段 `10.0.0.0/255.0.0.0` 走有線網路的 gateway、其餘走 Wi‑Fi）。底層是 `networksetup`，套用前會列出要執行的指令，再由 macOS 跳出管理員密碼框；也可以查看目前的路由表。

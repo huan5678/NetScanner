@@ -93,6 +93,12 @@ enum SidebarItem: Hashable {
     }
     var hosts: [UInt32: ScanHost] = [:]
     var favorites = Favorites.load() { didSet { Favorites.save(favorites) } }
+    /// 看過的裝置，用來標出第一次出現的主機
+    private var known = KnownDevices(keys: Set(UserDefaults.standard.stringArray(forKey: "knownDevices") ?? [])) {
+        didSet { UserDefaults.standard.set(Array(known.keys), forKey: "knownDevices") }
+    }
+    /// 上一次完整掃描裡第一次出現的主機（favoriteKey）
+    var newKeys: Set<String> = []
     var scanTask: Task<Void, Never>?
     var progress = 0.0
     var status = String(localized: "就緒")
@@ -188,6 +194,7 @@ enum SidebarItem: Hashable {
         error = nil
         arpUnavailable = false
         hosts = Dictionary(uniqueKeysWithValues: manualIPs.map { ($0, hosts[$0] ?? ScanHost(ipValue: $0)) })
+        newKeys = []
         progress = 0
         hasScanned = true
         scanTask = Task {
@@ -198,7 +205,8 @@ enum SidebarItem: Hashable {
                 case .arpUnavailable: arpUnavailable = true
                 }
             }
-            if Task.isCancelled { status = String(localized: "已停止") }
+            // ponytail: 只在掃描完整跑完時記錄；停掉的掃描沒看到的主機不代表不存在
+            if Task.isCancelled { status = String(localized: "已停止") } else { newKeys = known.record(sortedHosts) }
             scanTask = nil
         }
     }
@@ -597,7 +605,7 @@ struct HostRow: View {
 
 /// 巨字指令台：指令列 → 巨字答案與下一步指令 → 主機列表（見 DESIGN.md）
 struct AllHostsView: View {
-    enum Filter: Hashable { case all, snmp, modbus }
+    enum Filter: Hashable { case all, snmp, modbus, new }
 
     @Bindable var model: AppModel
     let search: String
@@ -615,6 +623,7 @@ struct AllHostsView: View {
         case .all: true
         case .snmp: h.ports.contains { $0.port == 161 && $0.transport == .udp }
         case .modbus: h.ports.contains { $0.port == 502 && $0.transport == .tcp }
+        case .new: model.newKeys.contains(h.favoriteKey)
         }
     }
 
@@ -686,9 +695,11 @@ struct AllHostsView: View {
     private var suggestions: [(command: String, label: LocalizedStringKey)] {
         let all = model.sortedHosts
         var out: [(String, LocalizedStringKey)] = []
+        if let h = all.first(where: { has($0, .new) }) { out.append(("open \(tail(h))", "查看新裝置 \(h.name ?? h.ip)")) }
         if let h = all.first(where: { has($0, .snmp) }) { out.append(("snmp \(tail(h))", "走訪 \(h.name ?? h.ip)")) }
         if let h = all.first(where: { has($0, .modbus) }) { out.append(("modbus \(tail(h))", "讀取 \(h.name ?? h.ip)")) }
-        if let h = all.first { out.append(("open \(tail(h))", "打開 \(h.name ?? h.ip)")) }
+        // 新裝置剛好是第一台時不要出現兩個一樣的指令
+        if let h = all.first, !out.contains(where: { $0.0 == "open \(tail(h))" }) { out.append(("open \(tail(h))", "打開 \(h.name ?? h.ip)")) }
         return out
     }
 
@@ -703,6 +714,12 @@ struct AllHostsView: View {
             } else {
                 BigStat(value: "\(all.count)", label: "台在線", selected: filter == .all) { filter = .all }
                 BigStat(value: "\(model.openPortCount)", label: "個開放 port")
+                // 沒有新裝置就不佔位置；第一次掃描只記錄，不會出現
+                if !model.newKeys.isEmpty {
+                    BigStat(value: "\(model.newKeys.count)", label: "台新裝置", selected: filter == .new, attention: true) {
+                        filter = filter == .new ? .all : .new
+                    }
+                }
                 let snmp = all.filter { has($0, .snmp) }.count, modbus = all.filter { has($0, .modbus) }.count
                 BigStat(value: "\(snmp)", label: "台有 SNMP", selected: filter == .snmp) { filter = filter == .snmp ? .all : .snmp }
                 BigStat(value: "\(modbus)", label: "台有 Modbus", selected: filter == .modbus, attention: modbus > 0) {
@@ -764,7 +781,15 @@ struct AllHostsView: View {
                     .accessibilityLabel(starred ? LocalizedStringKey("從我的最愛移除") : "加入我的最愛")
                 }
                 .width(22)
-                TableColumn("位址") { h in Text(verbatim: tail(h)).font(Theme.mono(17, .bold)) }
+                TableColumn("位址") { h in
+                    HStack(spacing: 6) {
+                        Text(verbatim: tail(h)).font(Theme.mono(17, .bold))
+                        if has(h, .new) {
+                            Text("新").font(.caption.bold()).foregroundStyle(Theme.accent)
+                                .help("第一次在這個網路上看到這台裝置")
+                        }
+                    }
+                }
                     .width(min: 52, ideal: 60)
                 TableColumn("名稱") { h in Text(h.name ?? "—").textSelection(.enabled) }
                     .width(min: 90, ideal: 130)
