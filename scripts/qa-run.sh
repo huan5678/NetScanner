@@ -59,7 +59,7 @@ run zh-Hant "" "${QA_ONLY:-}"
 # 英文介面另外跑：QA_EN=1 scripts/qa-run.sh
 if [ -n "${QA_EN:-}" ]; then
   defaults delete local.netscanner.qa >/dev/null 2>&1 || true
-  run en "en-" "03b-cidr-host-bits,04-scanning,05-results,05b-new-devices,06-host-ports,10-snmp-sheet-v3,11-modbus,13b-snmp-large,13c-mib,13d-connect-sheet,13e-manual-host,14-favorites,15-local,16-routes,16b-route-profiles,16c-route-profile-confirm,18-wake,19a-quality-empty,19b-quality,19c-quality-narrow,20a-modbus-poll,20b-modbus-trend,21a-modbus-labels,21b-modbus-labels-read,22a-trace-live,22b-trace-demo"
+  run en "en-" "03b-cidr-host-bits,04-scanning,05-results,05b-new-devices,06-host-ports,10-snmp-sheet-v3,11-modbus,13b-snmp-large,13c-mib,13d-connect-sheet,13e-manual-host,14-favorites,15-local,16-routes,16b-route-profiles,16c-route-profile-confirm,18-wake,19a-quality-empty,19b-quality,19c-quality-narrow,20a-modbus-poll,20b-modbus-trend,21a-modbus-labels,21b-modbus-labels-read,22a-trace-live,22b-trace-demo,23a-traffic-live,23b-traffic-demo"
 fi
 
 # 審查頁用的縮小版（寬 1600 的 JPEG）與 manifest

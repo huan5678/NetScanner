@@ -439,6 +439,61 @@ import SwiftUI
                 }
                 s.trace.loadDemo(rounds, target: "1.1.1.1")
             },
+            Scenario(id: "23a-traffic-live", title: "介面流量：實際監看本機 snmpd",
+                     expect: "主機頁 Traffic 工具；狀態「監看中 · 每 2 秒 · 第 N 次 · 讀取失敗 0 次 · 64 位元計數器」；表格列出 lo0、en0 等介面與速率；上方是選取介面的進出流量圖。") {
+                if let w = mainWindow() { w.setContentSize(NSSize(width: 1100, height: 760)) }
+                let ip = IPv4.parse("127.0.0.1")!
+                if model.hosts[ip] == nil { model.hosts[ip] = ScanHost(ipValue: ip) }
+                let key = model.hosts[ip]!.favoriteKey
+                let s = model.session(for: key)
+                s.stop()
+                try? await Task.sleep(for: .milliseconds(600))
+                s.step = .traffic
+                s.snmp.creds.port = UInt16(ProcessInfo.processInfo.environment["NETSCAN_QA_SNMP_PORT"] ?? "16161") ?? 16161
+                s.traffic.interval = 2
+                showInspector.wrappedValue = true
+                selection.wrappedValue = .host(key)
+                model.run(key: key)
+                try? await Task.sleep(for: .seconds(9))
+            },
+            Scenario(id: "23b-traffic-demo", title: "介面流量：交換器 5 分鐘的示範資料",
+                     expect: "大數字：8/26 啟用中、全部進來／出去、最高使用率約 9x%（橙色，Gi1/0/24）；大圖是 Gi1/0/24，中段衝過 80% 虛線；表格依流量排序，使用率超過 80% 的用橙色。") {
+                let ip = IPv4.parse("127.0.0.1")!
+                let s = model.session(for: model.hosts[ip]!.favoriteKey)
+                s.stop()
+                try? await Task.sleep(for: .milliseconds(800))
+                var seed: UInt64 = 5
+                func rnd() -> Double { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Double(seed >> 11) / Double(1 << 53) }
+                func n(_ a: Double) -> Double { (rnd() - 0.5) * 2 * a }
+                // 名稱、說明、速率（Mbps）、進出流量（Mbps，依第 i 次）
+                let ports: [(String, String, Double, (Int) -> Double, (Int) -> Double)] = [
+                    ("Te1/1/1", "core-uplink", 10_000, { 2100 + 300 * sin(Double($0) / 9) + n(80) }, { 1800 + 200 * sin(Double($0) / 7) + n(60) }),
+                    ("Gi1/0/24", "uplink-fw-01", 1000, { (40..<47).contains($0) ? 920 + n(25) : 420 + n(40) }, { _ in 180 + n(25) }),
+                    ("Gi1/0/2", "NAS-01", 1000, { _ in 60 + n(10) }, { $0 >= 30 ? 310 + n(30) : 40 + n(8) }),
+                    ("Gi1/0/1", "AP-3F-01", 1000, { 120 + 40 * sin(Double($0) / 5) + n(15) }, { _ in 35 + n(6) }),
+                    ("Gi1/0/3", "cam-01", 100, { _ in 0.2 + n(0.05) }, { _ in 6 + n(0.6) }),
+                    ("Gi1/0/7", "HMI", 100, { _ in 1.2 + n(0.3) }, { _ in 0.8 + n(0.2) }),
+                    ("Gi1/0/5", "PLC-A", 100, { _ in 0.4 + n(0.08) }, { _ in 0.3 + n(0.05) }),
+                    ("Gi1/0/12", "printer-2F", 100, { $0 == 52 ? 8 : 0.05 + n(0.02) }, { _ in 0.03 + n(0.01) }),
+                ]
+                var list = ports.enumerated().map { k, p in NetInterface(index: UInt32(k + 1), name: p.0, alias: p.1, up: true, speedMbps: p.2) }
+                for k in 0..<18 { list.append(NetInterface(index: UInt32(100 + k), name: "Gi1/0/\(13 + k)", up: false, speedMbps: 1000)) }
+                var totals = [UInt64](repeating: 0, count: ports.count * 2)
+                let start = Date().addingTimeInterval(-300)
+                var readings: [Traffic.Reading] = []
+                for i in 0...60 {
+                    if i > 0 {
+                        for (k, p) in ports.enumerated() {
+                            totals[2 * k] += UInt64(max(0, p.3(i)) * 1_000_000 / 8 * 5)
+                            totals[2 * k + 1] += UInt64(max(0, p.4(i)) * 1_000_000 / 8 * 5)
+                        }
+                    }
+                    var c: [UInt32: Traffic.Counters] = [:]
+                    for k in ports.indices { c[UInt32(k + 1)] = .init(totals[2 * k], totals[2 * k + 1]) }
+                    readings.append(.init(t: start.addingTimeInterval(Double(i) * 5), counters: c, wide: true))
+                }
+                s.traffic.loadDemo(list, readings: readings)
+            },
             Scenario(id: "19c-quality-narrow", title: "連線品質：視窗縮到最小",
                      expect: "視窗 1000×600：表格八個欄位（位址到狀態）都看得到，沒有被切掉的欄。") {
                 if let w = mainWindow() { w.setContentSize(NSSize(width: 1000, height: 600)) }

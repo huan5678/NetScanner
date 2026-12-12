@@ -73,16 +73,16 @@ enum StepState: Equatable {
 @Observable @MainActor final class HostSession {
     /// 三個獨立的工具，各自執行，沒有先後順序
     enum Step: Int, CaseIterable {
-        case ports = 1, snmp, modbus, trace
+        case ports = 1, snmp, modbus, trace, traffic
         var title: LocalizedStringKey {
-            switch self { case .ports: "Port"; case .snmp: "SNMP"; case .modbus: "Modbus"; case .trace: "Trace" }
+            switch self { case .ports: "Port"; case .snmp: "SNMP"; case .modbus: "Modbus"; case .trace: "Trace"; case .traffic: "Traffic" }
         }
         var runTitle: LocalizedStringKey {
-            switch self { case .ports: "掃描 Port"; case .snmp: "開始 Walk"; case .modbus: "讀取"; case .trace: "開始追蹤" }
+            switch self { case .ports: "掃描 Port"; case .snmp: "開始 Walk"; case .modbus: "讀取"; case .trace: "開始追蹤"; case .traffic: "開始監看" }
         }
         /// 「所有主機」指令列上對應的指令
         var command: String {
-            switch self { case .ports: "port"; case .snmp: "snmp"; case .modbus: "modbus"; case .trace: "trace" }
+            switch self { case .ports: "port"; case .snmp: "snmp"; case .modbus: "modbus"; case .trace: "trace"; case .traffic: "traffic" }
         }
     }
 
@@ -93,6 +93,7 @@ enum StepState: Equatable {
     let snmp = SNMPStep()
     let modbus = ModbusStep()
     let trace = TraceStep()
+    let traffic = TrafficStep()
     private(set) var task: Task<Void, Never>?
 
     var busy: Bool { task != nil }
@@ -467,10 +468,10 @@ struct HostPageView: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .fixedSize()
-                .help("⌘1 Port · ⌘2 SNMP · ⌘3 Modbus · ⌘4 Trace")
+                .help("⌘1 Port · ⌘2 SNMP · ⌘3 Modbus · ⌘4 Trace · ⌘5 Traffic")
                 Spacer(minLength: 8)
                 if s.busy {
-                    Button(s.modbus.isPolling ? LocalizedStringKey("停止輪詢") : s.trace.isTracing ? "停止追蹤" : "停止", systemImage: "stop.fill", action: s.stop)
+                    Button(s.modbus.isPolling ? LocalizedStringKey("停止輪詢") : s.trace.isTracing ? "停止追蹤" : s.traffic.isMonitoring ? "停止監看" : "停止", systemImage: "stop.fill", action: s.stop)
                         .fixedSize()
                 } else {
                     Button { model.run(key: key) } label: {
@@ -516,6 +517,7 @@ struct HostPageView: View {
                 case .modbus:
                     if let trend = s.modbus.trend { ModbusTrendView(step: s.modbus, trend: trend) } else { ModbusResults(step: s.modbus, search: search) }
                 case .trace: TraceResults(step: s.trace)
+                case .traffic: TrafficResults(step: s.traffic)
                 }
             }
             .frame(maxHeight: .infinity, alignment: .top)
@@ -537,6 +539,12 @@ struct HostPageView: View {
                 return .progress(String(localized: "持續追蹤中 · 每 \(Int(s.trace.interval)) 秒 · 第 \(s.trace.rounds) 輪"))
             }
             return s.trace.state
+        case .traffic:
+            if s.traffic.isMonitoring, s.traffic.history.reads > 0 {
+                let h = s.traffic.history
+                return .progress(String(localized: "監看中 · 每 \(Int(s.traffic.interval)) 秒 · 第 \(h.reads) 次 · 讀取失敗 \(h.failures) 次 · \(h.wide ? "64" : "32") 位元計數器"))
+            }
+            return s.traffic.state
         }
     }
 
@@ -554,6 +562,9 @@ struct HostPageView: View {
                 : String(localized: "沒偵測到 502/tcp，仍可執行")
         case .trace:
             return s.trace.continuous ? String(localized: "持續追蹤 · 每 \(Int(s.trace.interval)) 秒") : String(localized: "只跑一輪")
+        case .traffic:
+            let open = h.ports.contains { $0.port == 161 && $0.transport == .udp }
+            return open ? "\(s.snmp.summary) · " + String(localized: "每 \(Int(s.traffic.interval)) 秒") : String(localized: "沒偵測到 161/udp，仍可執行")
         }
     }
 }
@@ -841,6 +852,7 @@ struct StepInspector: View {
             case .snmp: snmpForm
             case .modbus: modbusForm
             case .trace: TraceForm(step: session.trace, busy: session.busy)
+            case .traffic: TrafficForm(step: session.traffic, snmp: session.snmp, busy: session.busy, editingSNMP: $editingSNMP)
             }
         }
         .formStyle(.grouped)
