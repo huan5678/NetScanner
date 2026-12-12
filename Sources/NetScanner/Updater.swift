@@ -98,7 +98,11 @@ import SwiftUI
         p.executableURL = URL(fileURLWithPath: "/bin/sh")
         p.arguments = ["-c", script, "sh", String(getpid()), target.path, newApp.path]
         try p.run()
-        NSApp.terminate(nil)
+        // 更新對話框還開著時 terminate 會被擋下（v0.4 實測），App 不結束、腳本就一直等。
+        // 先關對話框再結束；3 秒後還在就直接退出，替換腳本才接得下去。
+        showing = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { NSApp.terminate(nil) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { exit(0) }
     }
 
     static var isArm64: Bool {
