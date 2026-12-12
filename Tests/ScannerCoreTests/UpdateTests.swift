@@ -40,3 +40,29 @@ import Testing
         == "https://github.com/huan5678/NetScanner/releases/download/v0.4/NetScanner-v0.4-AppleSilicon-M-arm64.zip")
     #expect(Updates.releaseFromTagURL(URL(string: "https://github.com/huan5678/NetScanner/releases")!) == nil)
 }
+
+@Test func parsesReleaseNotesBlocks() {
+    let md = """
+    ## 下載哪一個
+
+    | 適用 | DMG（建議） | ZIP |
+    |---|:---:|---|
+    | Apple 晶片 | `a.dmg` | `a.zip` |
+    | Intel | `i.dmg` | `i.zip` |
+
+    第一行說明
+    第二行說明
+
+    **路由設定檔**
+    - 存成一組
+    - 一鍵切換
+    """
+    #expect(NotesBlock.parse(md) == [
+        .heading("下載哪一個"),
+        .table(header: ["適用", "DMG（建議）", "ZIP"], rows: [["Apple 晶片", "`a.dmg`", "`a.zip`"], ["Intel", "`i.dmg`", "`i.zip`"]]),
+        .paragraph("第一行說明\n第二行說明"),
+        .paragraph("**路由設定檔**"),
+        .bullet("存成一組"),
+        .bullet("一鍵切換"),
+    ])
+}

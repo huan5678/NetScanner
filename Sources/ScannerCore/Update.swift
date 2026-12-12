@@ -133,3 +133,46 @@ public enum Updates {
         }
     }
 }
+
+/// GitHub release 說明的 Markdown 拆成區塊；SwiftUI 的 Markdown 只認行內語法（粗體、`code`），標題、清單、表格要自己排
+public enum NotesBlock: Equatable, Sendable {
+    case heading(String)
+    case paragraph(String)
+    case bullet(String)
+    case table(header: [String], rows: [[String]])
+
+    public static func parse(_ md: String) -> [NotesBlock] {
+        var out: [NotesBlock] = []
+        var table: [[String]] = []
+        var afterBlank = true
+        func flushTable() {
+            guard !table.isEmpty else { return }
+            out.append(.table(header: table[0], rows: Array(table.dropFirst())))
+            table = []
+        }
+        for raw in md.components(separatedBy: .newlines) {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("|") {
+                let cells = line.trimmingCharacters(in: CharacterSet(charactersIn: "|")).split(separator: "|", omittingEmptySubsequences: false)
+                    .map { $0.trimmingCharacters(in: .whitespaces) }
+                // 分隔列 |---|:--:| 不顯示
+                if !cells.allSatisfy({ !$0.isEmpty && $0.allSatisfy { "-:".contains($0) } }) { table.append(cells) }
+                continue
+            }
+            flushTable()
+            if line.isEmpty { afterBlank = true; continue }
+            defer { afterBlank = false }
+            if line.hasPrefix("#") {
+                out.append(.heading(line.drop(while: { $0 == "#" }).trimmingCharacters(in: .whitespaces)))
+            } else if line.hasPrefix("- ") || line.hasPrefix("* ") {
+                out.append(.bullet(String(line.dropFirst(2))))
+            } else if !afterBlank, case .paragraph(let prev)? = out.last {
+                out[out.count - 1] = .paragraph(prev + "\n" + line)   // 連續的文字行併成一段
+            } else {
+                out.append(.paragraph(line))
+            }
+        }
+        flushTable()
+        return out
+    }
+}
