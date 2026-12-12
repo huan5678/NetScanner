@@ -111,3 +111,40 @@ import Testing
     let data = try JSONEncoder().encode([office])
     #expect(try JSONDecoder().decode([RouteProfile].self, from: data) == [office])
 }
+
+@Test func routeTriggersMatchCurrentNetwork() throws {
+    let services = [NetworkService(name: "USB LAN", device: "en7", enabled: true),
+                    NetworkService(name: "Wi-Fi", device: "en0", enabled: true)]
+    let table = [RouteEntry(id: 0, destination: "default", gateway: "10.10.1.1", flags: "UGScg", netif: "en7"),
+                 RouteEntry(id: 1, destination: "default", gateway: "192.168.1.1", flags: "UGScIg", netif: "en0")]
+    let s = try #require(Routes.state(table: table, services: services))
+    #expect(s == NetworkState(service: "USB LAN", device: "en7", gateway: "10.10.1.1"))
+    #expect(s.key == "en7|10.10.1.1")
+
+    #expect(try Routes.cidr("10.10.1.7/24") == (0x0A0A_0100, 0xFFFF_FF00))
+    #expect(throws: RouteError.self) { try Routes.cidr("10.10.1.0") }
+    #expect(throws: RouteError.self) { try Routes.cidr("10.10.1.0/33") }
+
+    #expect(Routes.matches(RouteTrigger(service: "USB LAN", subnet: "10.10.1.0/24"), s))
+    #expect(Routes.matches(RouteTrigger(service: nil, subnet: "10.10.0.0/16"), s))      // 任何服務
+    #expect(Routes.matches(RouteTrigger(service: "USB LAN"), s))                        // 只看服務
+    #expect(!Routes.matches(RouteTrigger(service: "Wi-Fi", subnet: "10.10.1.0/24"), s))
+    #expect(!Routes.matches(RouteTrigger(service: nil, subnet: "192.168.1.0/24"), s))
+    #expect(!Routes.matches(RouteTrigger(), s))                                          // 沒設條件不算數
+    #expect(!Routes.matches(RouteTrigger(service: nil, subnet: "壞掉"), s))
+
+    // 沒有 IPv4 gateway（例如 link#）時，網段條件不成立
+    let link = NetworkState(service: "USB LAN", device: "en7", gateway: nil)
+    #expect(!Routes.matches(RouteTrigger(service: "USB LAN", subnet: "10.10.1.0/24"), link))
+
+    // 列表前面的先比
+    let p = { (n: String, t: RouteTrigger?) in RouteProfile(name: n, order: [], configs: [:], routes: [:], trigger: t) }
+    let list = [p("家裡", RouteTrigger(service: "Wi-Fi")), p("公司", RouteTrigger(subnet: "10.10.1.0/24")),
+                p("機房", RouteTrigger(subnet: "10.0.0.0/8")), p("舊的", nil)]
+    #expect(Routes.match(list, s)?.name == "公司")
+
+    // 舊版存的設定檔（沒有 trigger 欄位）照樣讀得進來
+    let old = #"[{"name":"舊","order":["Wi-Fi"],"configs":{},"routes":{}}]"#
+    let decoded = try JSONDecoder().decode([RouteProfile].self, from: Data(old.utf8))
+    #expect(decoded.first?.trigger == nil)
+}

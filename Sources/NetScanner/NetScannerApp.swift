@@ -328,6 +328,14 @@ struct ContentView: View {
         .sheet(isPresented: $updater.showing) { UpdateSheet(updater: updater) }
         #if !QA
         .task { updater.checkOnLaunch() }   // QA 截圖時不要跳出更新對話框
+        .task {
+            // 網路變化時比對路由設定檔；按通知的「套用…」打開本機路由頁並列出指令
+            RouteNotifier.shared.onApply = { name in
+                selection = .routes
+                Task { await routes.confirm(profileNamed: name) }
+            }
+            routes.startWatching()
+        }
         #endif
         #if QA
         .onChange(of: columns) { QARunner.sidebarChanges += 1 }
