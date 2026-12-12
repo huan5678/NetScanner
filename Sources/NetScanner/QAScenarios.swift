@@ -339,6 +339,10 @@ import SwiftUI
                 quality.selected = IPv4.parse("192.168.1.23")
                 selection.wrappedValue = .quality
             },
+            Scenario(id: "19c-quality-narrow", title: "連線品質：視窗縮到最小",
+                     expect: "視窗 1000×600：表格八個欄位（位址到狀態）都看得到，沒有被切掉的欄。") {
+                if let w = mainWindow() { w.setContentSize(NSSize(width: 1000, height: 600)) }
+            },
         ]
     }
 
