@@ -274,31 +274,31 @@ struct QualityView: View {
                 Text(verbatim: tail(r.id)).font(Theme.mono(17, .bold))
                     .foregroundStyle(r.health != .ok ? Theme.accent : .primary)
             }
-            .width(min: 48, ideal: 52)
+            .width(min: 40, ideal: 48)
             TableColumn("名稱") { r in Text(r.name).lineLimit(1) }
-                .width(min: 70, ideal: 90)
+                .width(min: 60, ideal: 80)
             TableColumn("延遲 · 5 分鐘") { r in sparkline(r) }
-                .width(min: 90, ideal: 120)
+                .width(min: 80, ideal: 100)
             TableColumn("時間色帶 · 每格 5 秒") { r in band(r) }
-                .width(min: 120, ideal: 160)
+                .width(min: 100, ideal: 130)
             TableColumn("平均") { r in Text(ms(r.stats.avg)).font(Theme.mono(12)) }
-                .width(min: 56, ideal: 60)
+                .width(min: 48, ideal: 56)
             TableColumn("抖動") { r in Text(ms(r.stats.jitter)).font(Theme.mono(12)) }
-                .width(min: 56, ideal: 60)
+                .width(min: 48, ideal: 56)
             TableColumn("掉封包") { r in
                 Text(pct(r.stats.lossRate)).font(Theme.mono(12))
                     .foregroundStyle(r.stats.lossRate > 0.01 ? Theme.accent : .primary)
             }
-            .width(min: 50, ideal: 56)
+            .width(min: 44, ideal: 50)
             TableColumn("狀態") { r in
                 Text(r.health == .ok ? LocalizedStringKey("正常") : r.health == .warn ? "不穩" : "斷線")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(r.health == .ok ? Color.green : Theme.accent)
             }
-            .width(min: 36, ideal: 44)
+            .width(min: 36, ideal: 40)
         }
         .alternatingRowBackgrounds(.disabled)
-        .scrollDisabled(true)   // 整頁會捲，表格本身不要再有捲軸
+        .scrollDisabled(true)   // 整頁會捲，表格本身不要再有捲軸；所以欄寬總和要放得進最小視窗（1000 寬）
         .contextMenu(forSelectionType: UInt32.self) { ids in
             if let ip = ids.first {
                 Button("開啟主機頁") { openHost((app.hosts[ip]?.favoriteKey) ?? (try? app.openManualHost(IPv4.string(ip))) ?? "ip:\(IPv4.string(ip))") }
