@@ -15,7 +15,7 @@ import SwiftUI
         let setup: @MainActor () async -> Void
     }
 
-    static func runIfRequested(model: AppModel, routes: RoutesModel, selection: Binding<SidebarItem?>, showInspector: Binding<Bool>,
+    static func runIfRequested(model: AppModel, routes: RoutesModel, quality: QualityModel, selection: Binding<SidebarItem?>, showInspector: Binding<Bool>,
                                connecting: Binding<Bool>) async {
         let env = ProcessInfo.processInfo.environment
         guard let dir = env["NETSCAN_QA_DIR"] else { return }
@@ -31,7 +31,7 @@ import SwiftUI
         }
 
         var manifest: [[String: String]] = []
-        for sc in scenarios(model: model, routes: routes, selection: selection, showInspector: showInspector, connecting: connecting) {
+        for sc in scenarios(model: model, routes: routes, quality: quality, selection: selection, showInspector: showInspector, connecting: connecting) {
             if let only, !only.contains(sc.id) { continue }
             await sc.setup()
             try? await Task.sleep(for: .milliseconds(900))   // 等畫面與動畫穩定
@@ -50,9 +50,32 @@ import SwiftUI
         NSApp.terminate(nil)
     }
 
+    /// 連線品質的示範資料：跟視覺稿同一組情境（.23 延遲常飆高、.31 最後 90 秒斷線）
+    static func demoSamples() -> [UInt32: [PingSample]] {
+        var seed: UInt64 = 7
+        func rnd() -> Double { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Double(seed >> 11) / Double(1 << 53) }
+        let spec: [(Int, Double, Double, Double, Double, Double, Int?)] = [
+            (1, 1.2, 0.5, 0.01, 6, 0, nil), (20, 2.2, 0.8, 0.02, 12, 0, nil), (23, 9, 7, 0.12, 125, 0.035, nil),
+            (30, 4.5, 1.2, 0.02, 16, 0.003, nil), (31, 5, 1.4, 0.02, 14, 0, 210), (50, 3, 1, 0.03, 20, 0.004, nil),
+        ]
+        let now = Date()
+        var out: [UInt32: [PingSample]] = [:]
+        for (n, base, jit, sp, spMax, loss, down) in spec {
+            out[IPv4.parse("192.168.1.\(n)")!] = (0..<300).map { i in
+                let t = now.addingTimeInterval(Double(i - 299))
+                if let down, i >= down { return PingSample(t: t, rtt: nil) }
+                if rnd() < loss { return PingSample(t: t, rtt: nil) }
+                var v = base + (rnd() - 0.5) * 2 * jit
+                if rnd() < sp { v += rnd() * spMax }
+                return PingSample(t: t, rtt: max(0.3, v))
+            }
+        }
+        return out
+    }
+
     // MARK: 情景
 
-    private static func scenarios(model: AppModel, routes: RoutesModel, selection: Binding<SidebarItem?>,
+    private static func scenarios(model: AppModel, routes: RoutesModel, quality: QualityModel, selection: Binding<SidebarItem?>,
                                   showInspector: Binding<Bool>, connecting: Binding<Bool>) -> [Scenario] {
         func waitScan() async { while model.scanTask != nil { try? await Task.sleep(for: .milliseconds(100)) } }
         var key: String { model.sortedHosts.first.map(\.favoriteKey) ?? "ip:127.0.0.1" }
@@ -297,6 +320,24 @@ import SwiftUI
                 model.hosts[ip] = nas
                 model.wakeNote = AppModel.WakeNote(mac: "AA:BB:CC:DD:EE:20", text: String(localized: "已送出喚醒封包，等待 \(IPv4.string(ip)) 回應…"), failed: false)
                 selection.wrappedValue = .host("AA:BB:CC:DD:EE:20")
+            },
+            Scenario(id: "19a-quality-empty", title: "連線品質：還沒有主機",
+                     expect: "標題「ping 0 台」；下面是「還沒有要監測的主機」與說明，以及一顆橙色按鈕（監測我的最愛或先掃描網段）。") {
+                quality.loadDemo([:], now: Date())
+                selection.wrappedValue = .quality
+            },
+            Scenario(id: "19b-quality", title: "連線品質：監測 6 台",
+                     expect: "大數字 4 台正常、1 台不穩（橙）、1 台斷線（橙）；延遲比較圖灰線正常、橙線有問題、黑線是選取的主機；表格每列有小延遲圖與時間色帶；下方是 .23 核心交換器的詳細圖，掉封包處有橙色短線；側邊欄「連線品質」顯示 2。") {
+                let names = [(1, "路由器"), (20, "NAS"), (23, "核心交換器"), (30, "PLC-A"), (31, "PLC-B"), (50, "印表機")]
+                for (n, name) in names {
+                    let ip = IPv4.parse("192.168.1.\(n)")!
+                    var h = model.hosts[ip] ?? ScanHost(ipValue: ip)
+                    h.name = name
+                    model.hosts[ip] = h
+                }
+                quality.loadDemo(demoSamples(), now: Date())
+                quality.selected = IPv4.parse("192.168.1.23")
+                selection.wrappedValue = .quality
             },
         ]
     }

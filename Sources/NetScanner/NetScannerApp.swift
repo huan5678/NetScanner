@@ -78,7 +78,7 @@ enum RomanInput {
 enum InputField { case range, ports }
 
 enum SidebarItem: Hashable {
-    case all, favorites, local, routes
+    case all, favorites, local, routes, quality
     case host(String)   // 主機的 favoriteKey
 }
 
@@ -297,11 +297,12 @@ struct ContentView: View {
     @State private var local = LocalModel()
     @State private var updater = Updater.shared
     @State private var routes = RoutesModel()
+    @State private var quality = QualityModel()
     @FocusState private var focus: InputField?
 
     var body: some View {
         NavigationSplitView(columnVisibility: $columns) {
-            SidebarView(model: model, selection: $selection, search: search)
+            SidebarView(model: model, quality: quality, selection: $selection, search: search)
                 .navigationSplitViewColumnWidth(min: 250, ideal: 250, max: 340)   // 最小＝預設寬：開設定欄時不會從左側邊欄借寬度（借了會先縮再彈回）
         } detail: {
             detail
@@ -328,7 +329,7 @@ struct ContentView: View {
         #endif
         #if QA
         .onChange(of: columns) { QARunner.sidebarChanges += 1 }
-        .task { await QARunner.runIfRequested(model: model, routes: routes, selection: $selection, showInspector: $showInspector, connecting: $connecting) }
+        .task { await QARunner.runIfRequested(model: model, routes: routes, quality: quality, selection: $selection, showInspector: $showInspector, connecting: $connecting) }
         #endif
         .onChange(of: focus) { RomanInput.update() }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in RomanInput.update() }
@@ -338,10 +339,12 @@ struct ContentView: View {
 
     @ViewBuilder private var detail: some View {
         switch selection ?? .all {
-        case .all: AllHostsView(model: model, search: search, focus: $focus, connect: { connecting = true }) { selection = .host($0) }
+        case .all: AllHostsView(model: model, search: search, focus: $focus, connect: { connecting = true },
+                                ping: { quality.add($0); selection = .quality }) { selection = .host($0) }
         case .favorites: FavoritesView(model: model, search: search) { selection = .host($0) }
         case .local: LocalConnectionsView(model: local, search: search, refreshToken: localRefresh)
         case .routes: RoutesView(model: routes, search: search, refreshToken: localRefresh)
+        case .quality: QualityView(model: quality, app: model, search: search, openHost: { selection = .host($0) }, showAll: { selection = .all })
         case .host(let key): HostPageView(model: model, key: key, search: search, showInspector: $showInspector).id(key)
         }
     }
@@ -428,6 +431,7 @@ struct ContentView: View {
         switch selection ?? .all {
         case .local: "過濾程式、位址、port"
         case .routes: "過濾路由表"
+        case .quality: "過濾名稱、IP"
         case .host: "過濾這台的結果"
         default: "過濾名稱、IP、廠商、服務"
         }
@@ -439,6 +443,7 @@ struct ContentView: View {
         case .favorites: String(localized: "我的最愛")
         case .local: String(localized: "本機連線")
         case .routes: String(localized: "本機路由")
+        case .quality: String(localized: "連線品質")
         case .host(let key): model.host(for: key).map { $0.name ?? $0.ip } ?? "NetScanner"
         }
     }
@@ -450,6 +455,7 @@ struct ContentView: View {
                 : String(localized: "\(model.hosts.count) 台 · \(model.openPortCount) 個開放 port")
         case .favorites: String(localized: "\(model.favorites.count) 台 · 依 MAC 記住")
         case .local, .routes: ""
+        case .quality: quality.paused ? String(localized: "已暫停") : String(localized: "\(quality.targets.count) 台 · 每 \(Int(quality.interval)) 秒")
         case .host(let key): model.host(for: key)?.ip ?? ""
         }
     }
@@ -459,6 +465,7 @@ struct ContentView: View {
 
 struct SidebarView: View {
     @Bindable var model: AppModel
+    let quality: QualityModel
     @Binding var selection: SidebarItem?
     let search: String
 
@@ -479,6 +486,10 @@ struct SidebarView: View {
                         .tag(SidebarItem.local)
                     Label("本機路由", systemImage: "arrow.triangle.branch")
                         .tag(SidebarItem.routes)
+                    // 有不穩或斷線的主機才顯示數字
+                    Label("連線品質", systemImage: "waveform.path.ecg")
+                        .badge(quality.problemCount)
+                        .tag(SidebarItem.quality)
                 }
                 let favs = model.favorites.sorted { $0.value.ipValue < $1.value.ipValue }.filter { matches($0.value) }
                 if !favs.isEmpty {
@@ -527,7 +538,7 @@ struct CommandBar: View {
                     .font(Theme.mono(26, .bold))
                     .focused(focus, equals: .range)
                     .onSubmit(run)
-                    .help("scan 網段 · ports 22,80 · open .10 · snmp .30 · modbus .21 · wake .20 · stop；其他文字會過濾列表")
+                    .help("scan 網段 · ports 22,80 · open .10 · snmp .30 · modbus .21 · ping .40 · wake .20 · stop；其他文字會過濾列表")
                 Text(model.scanTask == nil ? "↩ 執行　⌘R 重新掃描" : "stop 停止掃描")
                     .font(Theme.mono(12))
                     .foregroundStyle(.secondary)
@@ -646,6 +657,7 @@ struct AllHostsView: View {
     let search: String
     var focus: FocusState<InputField?>.Binding
     let connect: () -> Void
+    let ping: (UInt32) -> Void
     let open: (String) -> Void
     @State private var filter = Filter.all
     @State private var selection: ScanHost.ID?
@@ -721,6 +733,8 @@ struct AllHostsView: View {
                 open(key)
             case .stop:
                 model.stopScan()
+            case .ping(let ip):
+                ping(IPv4.parse(ip)!)
             case .wake(let target):
                 if IPv4.parse(target) != nil {
                     guard let mac = model.mac(forIP: target) else {

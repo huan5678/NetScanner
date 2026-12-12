@@ -15,6 +15,7 @@ import Testing
     #expect(try Command.parse("snmp 10.1.2.3", base: base) == .open(ip: "10.1.2.3", tool: .snmp))
     #expect(try Command.parse("modbus .21", base: base) == .open(ip: "192.168.1.21", tool: .modbus))
     #expect(try Command.parse("port .5", base: base) == .open(ip: "192.168.1.5", tool: .ports))
+    #expect(try Command.parse("ping .40", base: base) == .ping("192.168.1.40"))
     #expect(try Command.parse("wake .20", base: base) == .wake("192.168.1.20"))
     #expect(try Command.parse("wake aa-bb-cc-dd-ee-0f", base: base) == .wake("AA:BB:CC:DD:EE:0F"))
     #expect(throws: Command.ParseError.missingTarget("wake")) { try Command.parse("wake", base: base) }
