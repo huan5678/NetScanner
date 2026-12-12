@@ -200,7 +200,8 @@ struct UpdateSheet: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .textSelection(.enabled)
             }
-            .frame(maxHeight: 220)
+            // ponytail: 固定高度；ScrollView 只給 maxHeight 時，sheet 會把它縮到只剩一行
+            .frame(height: 220)
         case .installing(let step):
             HStack(spacing: 8) { ProgressView().controlSize(.small); Text(step) }
         case .failed(let message):

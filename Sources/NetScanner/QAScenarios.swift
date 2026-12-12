@@ -264,6 +264,10 @@ import SwiftUI
             Scenario(id: "17-update", title: "有新版本",
                      expect: "對話框標題列是「update v9.9」與目前版本；中間的版本說明有粗體標題、對齊的表格（沒有 | 與 --- 符號）、• 清單與等寬的行內程式碼；右下是「稍後」與橙色「更新並重新開啟」，左下是「查看說明」。") {
                 selection.wrappedValue = .all
+                // 跟實際一樣：視窗先以「檢查中」打開，查到之後才換成有新版本
+                Updater.shared.state = .checking
+                Updater.shared.showing = true
+                try? await Task.sleep(for: .milliseconds(500))
                 Updater.shared.state = .available(Release(version: "9.9", notes: """
                     ## 下載哪一個
 
