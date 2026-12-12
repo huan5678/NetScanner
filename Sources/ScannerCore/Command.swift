@@ -8,6 +8,7 @@ public enum Command: Equatable, Sendable {
     case ports(String)                 // 空字串 = 恢復常用 port
     case open(ip: String, tool: Tool?) // 打開主機頁，tool 有值就直接執行
     case stop
+    case wake(String)                  // 完整 IP，或已正規化的 MAC（AA:BB:…）
     case filter(String)                // 不是指令的文字：過濾列表
 
     public enum ParseError: LocalizedError, Equatable {
@@ -34,6 +35,10 @@ public enum Command: Equatable, Sendable {
         case "scan": return .scan(rest.isEmpty ? nil : rest)
         case "ports": return .ports(rest)   // 「port .10」是對一台掃 port，「ports 22,80」是設定
         case "stop": return .stop
+        case "wake":
+            guard !rest.isEmpty else { throw ParseError.missingTarget(verb) }
+            if let mac = NetScan.normalizeMAC(rest.replacingOccurrences(of: "-", with: ":")) { return .wake(mac) }
+            return .wake(try resolve(rest, base: base))
         case "open", "port", "snmp", "modbus":
             guard !rest.isEmpty else { throw ParseError.missingTarget(verb) }
             let tool: Tool? = switch verb {

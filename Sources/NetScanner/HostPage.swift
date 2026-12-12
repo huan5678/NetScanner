@@ -372,6 +372,13 @@ struct HostPageView: View {
                 }
                 .animation(.easeOut(duration: 0.2), value: starred)
                 .help(starred ? LocalizedStringKey("從我的最愛移除") : "加入我的最愛")
+                if let mac = h.mac {
+                    Button { model.wake(mac: mac, ip: h.ipValue) } label: { Label("喚醒", systemImage: "power") }
+                        .help("送出 Wake-on-LAN 封包；在「所有主機」的指令列可以打 wake \(tail)")
+                }
+            }
+            if let n = model.wakeNote, n.mac == h.mac {
+                Text(n.text).font(.callout).foregroundStyle(n.failed ? Theme.accent : .secondary)
             }
 
             // 三個工具用分段切換；執行按鈕只有這一顆，跑的就是目前這個工具

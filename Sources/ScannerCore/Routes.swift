@@ -10,7 +10,7 @@ public struct NetworkService: Identifiable, Hashable, Sendable {
 }
 
 /// 一個服務的 IPv4 設定（`networksetup -getinfo`）
-public struct ServiceConfig: Equatable, Sendable {
+public struct ServiceConfig: Equatable, Sendable, Codable {
     public var manual: Bool
     public var ip: String
     public var mask: String
@@ -21,7 +21,7 @@ public struct ServiceConfig: Equatable, Sendable {
 }
 
 /// 永久靜態路由：目的網段經由某服務的 gateway（`networksetup -setadditionalroutes`）
-public struct StaticRoute: Hashable, Sendable {
+public struct StaticRoute: Hashable, Sendable, Codable {
     public var destination: String
     public var mask: String
     public var gateway: String
@@ -227,5 +227,47 @@ public enum Routes {
             throw RouteError.failed(msg.trimmingCharacters(in: .whitespacesAndNewlines))
         }
         return out.trimmingCharacters(in: .newlines)
+    }
+}
+
+/// 一組可以一鍵套用的路由設定：服務順序、各服務的 IP 設定與靜態路由（以服務名稱對應）
+public struct RouteProfile: Codable, Equatable, Identifiable, Sendable {
+    public var name: String
+    public var order: [String]
+    public var configs: [String: ServiceConfig]
+    public var routes: [String: [StaticRoute]]
+    public var id: String { name }
+    public init(name: String, order: [String], configs: [String: ServiceConfig], routes: [String: [StaticRoute]]) {
+        self.name = name; self.order = order; self.configs = configs; self.routes = routes
+    }
+}
+
+extension Routes {
+    /// 把設定檔套到這台 Mac 目前的狀態：只產生有差異的指令（先 IP、再靜態路由、最後服務順序）。
+    /// 設定檔裡有、這台現在沒有的服務（例如 USB 網卡沒插）略過並回報。
+    public static func plan(_ p: RouteProfile, services: [NetworkService],
+                            configs: [String: ServiceConfig], routes: [String: [StaticRoute]]) throws -> (commands: [[String]], skipped: [String]) {
+        let names = services.map(\.name)
+        let skipped = Array(Set(p.order).union(p.configs.keys).union(p.routes.keys).subtracting(names)).sorted()
+        var cmds: [[String]] = []
+        for name in names {
+            if let want = p.configs[name], let now = configs[name], !sameSetting(want, now) {
+                cmds.append(try configCommand(service: name, want))
+            }
+            if let want = p.routes[name], Set(want) != Set(routes[name] ?? []) {
+                cmds.append(try routesCommand(service: name, want))
+            }
+        }
+        // 設定檔沒提到的服務照目前的相對順序接在後面
+        let ordered = p.order.filter(names.contains) + names.filter { !p.order.contains($0) }
+        if ordered != names {
+            cmds.append(orderCommand(ordered.compactMap { n in services.first { $0.name == n } }))
+        }
+        return (cmds, skipped)
+    }
+
+    /// DHCP 拿到的位址每次可能不同，兩邊都是 DHCP 就算一樣
+    static func sameSetting(_ a: ServiceConfig, _ b: ServiceConfig) -> Bool {
+        a.manual == b.manual && (!a.manual || (a.ip == b.ip && a.mask == b.mask && a.router == b.router))
     }
 }

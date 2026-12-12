@@ -163,6 +163,41 @@ enum SidebarItem: Hashable {
         favorites[merged.favoriteKey] = merged
     }
 
+    // MARK: Wake-on-LAN
+
+    struct WakeNote: Equatable { let mac: String; let text: String; let failed: Bool }
+    /// 最近一次喚醒的進度
+    var wakeNote: WakeNote?
+    private var wakeTask: Task<Void, Never>?
+
+    /// 掃描結果或最愛裡這個 IP 的 MAC
+    func mac(forIP ip: String) -> String? {
+        (hosts.values.first { $0.ip == ip && $0.mac != nil } ?? favorites.values.first { $0.ip == ip && $0.mac != nil })?.mac
+    }
+
+    /// 送喚醒封包；知道 IP 就每 5 秒 ping 一次，最多約 60 秒，看它醒了沒
+    func wake(mac: String, ip: UInt32?) {
+        wakeTask?.cancel()
+        do { try WakeOnLAN.send(mac: mac) } catch {
+            wakeNote = WakeNote(mac: mac, text: error.localizedDescription, failed: true)
+            return
+        }
+        guard let ip else { wakeNote = WakeNote(mac: mac, text: String(localized: "已送出喚醒封包給 \(mac)"), failed: false); return }
+        let addr = IPv4.string(ip)
+        wakeNote = WakeNote(mac: mac, text: String(localized: "已送出喚醒封包，等待 \(addr) 回應…"), failed: false)
+        wakeTask = Task {
+            for _ in 0..<12 {
+                if await NetScan.pingSweep([ip], wait: 1.5).contains(ip) {
+                    wakeNote = WakeNote(mac: mac, text: String(localized: "\(addr) 已上線"), failed: false)
+                    return
+                }
+                try? await Task.sleep(for: .seconds(3.5))
+                if Task.isCancelled { return }
+            }
+            wakeNote = WakeNote(mac: mac, text: String(localized: "\(addr) 60 秒內沒有回應：確認設備有開啟 Wake-on-LAN，而且跟這台 Mac 在同一個區網"), failed: true)
+        }
+    }
+
     // MARK: 掃描整個網段
 
     func startScan() {
@@ -293,7 +328,7 @@ struct ContentView: View {
         #endif
         #if QA
         .onChange(of: columns) { QARunner.sidebarChanges += 1 }
-        .task { await QARunner.runIfRequested(model: model, selection: $selection, showInspector: $showInspector, connecting: $connecting) }
+        .task { await QARunner.runIfRequested(model: model, routes: routes, selection: $selection, showInspector: $showInspector, connecting: $connecting) }
         #endif
         .onChange(of: focus) { RomanInput.update() }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in RomanInput.update() }
@@ -492,7 +527,7 @@ struct CommandBar: View {
                     .font(Theme.mono(26, .bold))
                     .focused(focus, equals: .range)
                     .onSubmit(run)
-                    .help("scan 網段 · ports 22,80 · open .10 · snmp .30 · modbus .21 · stop；其他文字會過濾列表")
+                    .help("scan 網段 · ports 22,80 · open .10 · snmp .30 · modbus .21 · wake .20 · stop；其他文字會過濾列表")
                 Text(model.scanTask == nil ? "↩ 執行　⌘R 重新掃描" : "stop 停止掃描")
                     .font(Theme.mono(12))
                     .foregroundStyle(.secondary)
@@ -643,6 +678,10 @@ struct AllHostsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             CommandBar(model: model, text: $command, error: commandError ?? model.error, focus: focus) { execute(command) }
+            if let n = model.wakeNote {
+                Text(n.text).font(.callout).foregroundStyle(n.failed ? Theme.accent : .secondary)
+                    .padding(.horizontal, 20).padding(.top, 6)
+            }
             if model.arpUnavailable { LocalNetworkBanner(rescan: model.startScan).padding(.top, 8) }
             // 還沒掃描過就沒有答案可給，不顯示一排 0
             if model.hasScanned || !model.hosts.isEmpty { answer } else { Spacer().frame(height: 14) }
@@ -682,6 +721,17 @@ struct AllHostsView: View {
                 open(key)
             case .stop:
                 model.stopScan()
+            case .wake(let target):
+                if IPv4.parse(target) != nil {
+                    guard let mac = model.mac(forIP: target) else {
+                        throw CocoaError(.featureUnsupported, userInfo: [NSLocalizedDescriptionKey:
+                            String(localized: "不知道 \(target) 的 MAC：先掃描一次讓它出現在列表，或直接打 wake AA:BB:CC:DD:EE:FF")])
+                    }
+                    model.wake(mac: mac, ip: IPv4.parse(target))
+                } else {
+                    model.wake(mac: target, ip: model.hosts.values.first { $0.mac == target }?.ipValue
+                               ?? model.favorites.values.first { $0.mac == target }?.ipValue)
+                }
             case .filter(let text):
                 commandFilter = text
             }
@@ -903,6 +953,12 @@ struct FavoritesView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(PressableCardStyle())
+        .contextMenu {
+            Button("開啟主機頁") { open(key) }
+            if let mac = h.mac {
+                Button("喚醒（Wake-on-LAN）") { model.wake(mac: mac, ip: h.ipValue) }
+            }
+        }
     }
 }
 
