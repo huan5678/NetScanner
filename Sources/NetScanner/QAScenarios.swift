@@ -239,9 +239,24 @@ import SwiftUI
                 try? await Task.sleep(for: .milliseconds(400))
             },
             Scenario(id: "17-update", title: "有新版本",
-                     expect: "對話框標題列是「update v9.9」與目前版本；中間是版本說明；右下是「稍後」與橙色「更新並重新開啟」，左下是「查看說明」。") {
+                     expect: "對話框標題列是「update v9.9」與目前版本；中間的版本說明有粗體標題、對齊的表格（沒有 | 與 --- 符號）、• 清單與等寬的行內程式碼；右下是「稍後」與橙色「更新並重新開啟」，左下是「查看說明」。") {
                 selection.wrappedValue = .all
-                Updater.shared.state = .available(Release(version: "9.9", notes: "## 新功能\n- 範例說明文字，用來檢查排版。",
+                Updater.shared.state = .available(Release(version: "9.9", notes: """
+                    ## 下載哪一個
+
+                    | 適用 | DMG（建議） | ZIP |
+                    |---|---|---|
+                    | Apple 晶片的 Mac | `NetScanner-v9.9-AppleSilicon-M-arm64.dmg` | `…-arm64.zip` |
+                    | Intel 處理器的 Mac | `NetScanner-v9.9-Intel-x86_64.dmg` | `…-x86_64.zip` |
+
+                    已安裝 v0.5.1：選單「NetScanner › 檢查更新…」→「更新並重新開啟」即可。
+
+                    ## 新功能
+
+                    **路由設定檔**
+                    - 把服務順序、IP 設定和靜態路由存成一組，一鍵切換。
+                    - 在指令列打 `wake .20` 叫醒設備。
+                    """,
                                                           page: URL(string: "https://github.com/huan5678/NetScanner/releases")!, assets: [:]))
                 Updater.shared.showing = true
                 try? await Task.sleep(for: .milliseconds(600))

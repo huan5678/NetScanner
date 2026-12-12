@@ -148,15 +148,34 @@ struct UpdateSheet: View {
 
     private var isAvailable: Bool { if case .available = updater.state { true } else { false } }
 
-    /// GitHub release 說明是 Markdown：標題行改成粗體，其餘交給 AttributedString 處理行內語法
-    static func notes(_ text: String) -> AttributedString {
-        let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map { line -> String in
-            let t = line.trimmingCharacters(in: .whitespaces)
-            guard t.hasPrefix("#") else { return String(line) }
-            return "**" + t.drop(while: { $0 == "#" }).trimmingCharacters(in: .whitespaces) + "**"
+    /// 行內 Markdown（粗體、`code`、連結）
+    static func inline(_ md: String) -> AttributedString {
+        (try? AttributedString(markdown: md, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(md)
+    }
+
+    /// release 說明：標題、段落、清單、表格各自排版
+    @ViewBuilder static func notesView(_ text: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(Array(NotesBlock.parse(text).enumerated()), id: \.offset) { _, b in
+                switch b {
+                case .heading(let t):
+                    Text(inline(t)).font(.headline).padding(.top, 4)
+                case .paragraph(let t):
+                    Text(inline(t))
+                case .bullet(let t):
+                    HStack(alignment: .firstTextBaseline, spacing: 6) { Text(verbatim: "•"); Text(inline(t)) }
+                case .table(let header, let rows):
+                    Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
+                        GridRow { ForEach(Array(header.enumerated()), id: \.offset) { Text(inline($0.element)).bold() } }
+                        Divider().gridCellUnsizedAxes(.horizontal)
+                        ForEach(Array(rows.enumerated()), id: \.offset) { _, r in
+                            GridRow { ForEach(Array(r.enumerated()), id: \.offset) { Text(inline($0.element)) } }
+                        }
+                    }
+                }
+            }
         }
-        let md = lines.joined(separator: "\n")
-        return (try? AttributedString(markdown: md, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(md)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private var title: String {
@@ -174,7 +193,9 @@ struct UpdateSheet: View {
             Text("已經是最新版本。")
         case .available(let r):
             ScrollView {
-                Text(r.notes.isEmpty ? AttributedString(localized: "這個版本沒有說明。") : Self.notes(r.notes))
+                Group {
+                    if r.notes.isEmpty { Text("這個版本沒有說明。") } else { Self.notesView(r.notes) }
+                }
                     .font(.callout)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .textSelection(.enabled)
