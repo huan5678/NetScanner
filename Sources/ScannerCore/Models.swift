@@ -111,3 +111,24 @@ public final class VendorDB: Sendable {
         return map[String(hex.prefix(6))]
     }
 }
+
+/// 看過的裝置：記住每台主機的 MAC 與 IP key，掃描後找出第一次出現的主機
+public struct KnownDevices: Sendable, Equatable {
+    public private(set) var keys: Set<String>
+
+    public init(keys: Set<String> = []) { self.keys = keys }
+
+    /// 記下這批主機，回傳以前沒看過的 `favoriteKey`。
+    /// MAC 或 IP 任一個看過就算認得：讀不到 ARP 時只有 IP，之後拿到 MAC 不該被當成新裝置。
+    /// 清單原本是空的（第一次掃描）就全部當作已知，不然第一次會整片都是「新」。
+    public mutating func record(_ hosts: [ScanHost]) -> Set<String> {
+        let first = keys.isEmpty
+        var fresh: Set<String> = []
+        for h in hosts {
+            let ids = [h.mac, "ip:\(h.ip)"].compactMap { $0 }
+            if !first, !ids.contains(where: keys.contains) { fresh.insert(h.favoriteKey) }
+            keys.formUnion(ids)
+        }
+        return fresh
+    }
+}
