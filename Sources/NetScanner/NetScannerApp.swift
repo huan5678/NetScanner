@@ -450,41 +450,41 @@ struct SidebarView: View {
     }
 }
 
-/// 「所有主機」頁最上方：網段、Port、掃描
-struct ScanBar: View {
+/// 「所有主機」頁最上方：一行指令列，下面是網段檢查與提醒
+struct CommandBar: View {
     @Bindable var model: AppModel
+    @Binding var text: String
+    let error: String?
     var focus: FocusState<InputField?>.Binding
-    let connect: () -> Void
+    let run: () -> Void
     /// 停止打字一下子才檢查，不會打一個字就跳錯
     @State private var checked = (range: "", ports: "")
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .top) {
-                // 可貼上多行；以逗號、空白或換行分隔
-                TextField("網段", text: $model.range,
-                          prompt: Text("網段，例如 192.168.0.1-254、192.168.0.0/24（可用逗號、空白、換行分隔）"), axis: .vertical)
-                    .lineLimit(1...4)
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Text("指令")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(Theme.onAccent)
+                    .padding(.horizontal, 7).padding(.vertical, 2)
+                    .background(Theme.accent)
+                    .accessibilityHidden(true)
+                TextField("指令", text: $text, prompt: Text(verbatim: "scan \(model.range)"))
+                    .textFieldStyle(.plain)
+                    .font(Theme.mono(26, .bold))
                     .focused(focus, equals: .range)
-                    .help("單一 IP、範圍（192.168.0.1-254 或 192.168.0.200-192.168.1.20）或 CIDR（192.168.0.0/24）；多段用逗號、空白或換行分隔")
-                TextField(text: $model.portsText, prompt: Text("Port（留白 = 常用 port），例如 1-1024,3389")) { Text(verbatim: "Port") }
-                    .focused(focus, equals: .ports)
-                    .frame(width: 280)
-                    .help("單一 port 或範圍，例如 22,80,1-1024；留白 = 常用 port")
-                Button { model.scanTask == nil ? model.startScan() : model.stopScan() } label: {
-                    Label(model.scanTask == nil ? LocalizedStringKey("掃描") : "停止",
-                          systemImage: model.scanTask == nil ? "play.fill" : "stop.fill")
-                        .contentTransition(.symbolEffect(.replace))
-                }
-                .buttonStyle(.borderedProminent)
-                .animation(.easeOut(duration: 0.2), value: model.scanTask == nil)
-                .help("掃描這個網段（⌘R）")
-                Button("直接連線…", action: connect)
-                    .help("不用掃描，輸入一台主機的 IP 直接做 SNMP Walk 或 Modbus（⌘K）")
+                    .onSubmit(run)
+                    .help("scan 網段 · ports 22,80 · open .10 · snmp .30 · modbus .21 · stop；其他文字會過濾列表")
+                Text(model.scanTask == nil ? "↩ 執行　⌘R 重新掃描" : "stop 停止掃描")
+                    .font(Theme.mono(12))
+                    .foregroundStyle(.secondary)
+                    .fixedSize()
             }
-            .labelsHidden()
-            .textFieldStyle(.roundedBorder)
-            .onSubmit(model.startScan)
+            Rectangle().fill(.primary).frame(height: 2)
+            if let error {
+                Label(error, systemImage: "exclamationmark.triangle.fill")
+                    .font(.callout).foregroundStyle(Theme.accent)
+            }
             preview
                 .task(id: "\(model.range)\u{0}\(model.portsText)") {
                     if checked.range.isEmpty && checked.ports.isEmpty {
@@ -494,29 +494,28 @@ struct ScanBar: View {
                     try? await Task.sleep(for: .milliseconds(600))
                     if !Task.isCancelled { checked = (model.range, model.portsText) }
                 }
-            if let error = model.error {
-                Text(error).font(.callout).foregroundStyle(.red)
-                    .transition(.opacity)
-            }
         }
-        .padding(10)
-        .animation(.easeOut(duration: 0.15), value: model.error)
+        .padding(.horizontal, 20)
+        .padding(.top, 14)
+        .animation(.easeOut(duration: 0.15), value: error)
     }
 
-    /// 邊打邊檢查：顯示要掃幾個位址、幾個 port，打錯當場標紅，範圍太大先提醒
+    /// 目前要掃什麼：位址與 port 數、打錯的地方、範圍太大或經過路由器的提醒
     @ViewBuilder private var preview: some View {
         let ips = Result { try NetScan.parseRange(checked.range) }
         let ports = Result { try NetScan.parsePorts(checked.ports) }
         switch (ips, ports) {
         case (.failure(let e), _), (_, .failure(let e)):
             Label(e.localizedDescription, systemImage: "exclamationmark.triangle.fill")
-                .font(.caption).foregroundStyle(.red)
+                .font(.caption).foregroundStyle(Theme.accent)
         case (.success(let i), .success(let p)):
+            Text(verbatim: "\(model.range) · ")
+                .font(Theme.mono(12)).foregroundStyle(.secondary)
+            + Text(checked.ports.isEmpty ? "共 \(i.count) 個位址、常用 \(p.count) 個 port" : "共 \(i.count) 個位址、\(p.count) 個 port（\(checked.ports)）")
+                .font(.caption).foregroundStyle(.secondary)
             if i.count > 1024 {
-                Label("共 \(i.count) 個位址、\(p.count) 個 port，範圍很大，掃描可能要好幾分鐘", systemImage: "exclamationmark.triangle")
-                    .font(.caption).foregroundStyle(.orange)
-            } else {
-                Text("共 \(i.count) 個位址、\(p.count) 個 port").font(.caption).foregroundStyle(.secondary)
+                Label("範圍很大，掃描可能要好幾分鐘", systemImage: "exclamationmark.triangle")
+                    .font(.caption).foregroundStyle(Theme.accent)
             }
             // 經過路由器或 VPN 的網段：ARP 到不了，MAC 與製造商一定是空的，先講清楚免得以為壞了
             if NetScan.hasOffLinkTargets(i, networks: NetScan.onLinkNetworks()) {
@@ -528,7 +527,7 @@ struct ScanBar: View {
                 HStack(spacing: 8) {
                     Label("\(fix.given) 不是網段開頭，實際會掃 \(fix.network)（\(fix.first)～\(fix.last)）",
                           systemImage: "exclamationmark.triangle")
-                        .font(.caption).foregroundStyle(.orange)
+                        .font(.caption).foregroundStyle(Theme.accent)
                     Button("改成 \(fix.network)") {
                         let parts = fix.given.split(separator: "/")
                         let pattern = NSRegularExpression.escapedPattern(for: String(parts[0])) + #"\s*/\s*"# + parts[1] + #"(?!\d)"#
@@ -537,6 +536,34 @@ struct ScanBar: View {
                     .controlSize(.small)
                 }
             }
+        }
+    }
+}
+
+/// 巨字答案裡的一個數字；能過濾的數字可以點
+struct BigStat: View {
+    let value: String
+    let label: LocalizedStringKey
+    var selected = false
+    var attention = false
+    var action: (() -> Void)?
+
+    var body: some View {
+        let content = VStack(alignment: .leading, spacing: 2) {
+            Text(verbatim: value)
+                .font(Theme.mono(64, .bold))
+                .foregroundStyle(attention ? Theme.accent : .primary)
+                .contentTransition(.numericText())
+            Text(label).font(.caption).foregroundStyle(.secondary)
+            Rectangle().fill(selected ? Color.primary : .clear).frame(height: 2)
+        }
+        .fixedSize()
+        if let action {
+            Button(action: action) { content.contentShape(Rectangle()) }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+        } else {
+            content
         }
     }
 }
@@ -558,6 +585,7 @@ struct HostRow: View {
 
 // MARK: 所有主機
 
+/// 巨字指令台：指令列 → 巨字答案與下一步指令 → 主機列表（見 DESIGN.md）
 struct AllHostsView: View {
     enum Filter: Hashable { case all, snmp, modbus }
 
@@ -568,6 +596,9 @@ struct AllHostsView: View {
     let open: (String) -> Void
     @State private var filter = Filter.all
     @State private var selection: ScanHost.ID?
+    @State private var command = ""
+    @State private var commandFilter = ""
+    @State private var commandError: String?
 
     private func has(_ h: ScanHost, _ f: Filter) -> Bool {
         switch f {
@@ -578,7 +609,7 @@ struct AllHostsView: View {
     }
 
     private var shown: [ScanHost] {
-        let q = search.lowercased()
+        let q = (search.isEmpty ? commandFilter : search).lowercased()
         return model.sortedHosts.filter { h in
             guard has(h, filter) else { return false }
             guard !q.isEmpty else { return true }
@@ -588,22 +619,17 @@ struct AllHostsView: View {
     }
 
     private func key(_ h: ScanHost) -> String { model.favoriteKey(for: h) ?? h.favoriteKey }
+    private func tail(_ h: ScanHost) -> String { "." + (h.ip.split(separator: ".").last.map(String.init) ?? "") }
 
     var body: some View {
-        VStack(spacing: 0) {
-            ScanBar(model: model, focus: focus, connect: connect)
-            if model.arpUnavailable { LocalNetworkBanner(rescan: model.startScan) }
+        VStack(alignment: .leading, spacing: 0) {
+            CommandBar(model: model, text: $command, error: commandError ?? model.error, focus: focus) { execute(command) }
+            if model.arpUnavailable { LocalNetworkBanner(rescan: model.startScan).padding(.top, 8) }
+            // 還沒掃描過就沒有答案可給，不顯示一排 0
+            if model.hasScanned || !model.hosts.isEmpty { answer } else { Spacer().frame(height: 14) }
             Divider()
             if model.hosts.isEmpty && model.scanTask == nil {
-                ContentUnavailableView {
-                    Label("從掃描網段開始", systemImage: "dot.radiowaves.left.and.right")
-                } description: {
-                    Text("上方已經帶入你目前的網段。按「掃描」或 ⌘R，找到的主機會出現在左邊；點一台就能往下做 SNMP、Modbus。")
-                } actions: {
-                    Text("第一次掃描時 macOS 會詢問「區域網路」權限，請按允許。")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                emptyState
             } else {
                 results
             }
@@ -611,73 +637,166 @@ struct AllHostsView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
-    @ViewBuilder private var results: some View {
-            VStack(spacing: 0) {
-                let all = model.sortedHosts
-                let snmpCount = all.filter { has($0, .snmp) }.count, modbusCount = all.filter { has($0, .modbus) }.count
-                Picker("只顯示", selection: $filter) {
-                    Text("全部 \(all.count)").tag(Filter.all)
-                    Text("有 SNMP \(snmpCount)").tag(Filter.snmp)
-                    Text("有 Modbus \(modbusCount)").tag(Filter.modbus)
-                }
-                .pickerStyle(.segmented)
-                .fixedSize()
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(10)
+    // MARK: 指令
 
-                Table(shown, selection: $selection) {
-                    TableColumn("") { h in
-                        let starred = model.favoriteKey(for: h) != nil
-                        Button { model.toggleFavorite(h) } label: {
-                            Image(systemName: starred ? "star.fill" : "star")
-                                .foregroundStyle(starred ? Color.yellow : Color.secondary)
-                                .contentTransition(.symbolEffect(.replace))
-                                .animation(.easeOut(duration: 0.2), value: starred)
-                        }
-                        .buttonStyle(.plain)
-                        .help(starred ? LocalizedStringKey("從我的最愛移除") : "加入我的最愛")
-                        .accessibilityLabel(starred ? LocalizedStringKey("從我的最愛移除") : "加入我的最愛")
+    private func execute(_ line: String) {
+        commandError = nil
+        do {
+            switch try Command.parse(line, base: model.range) {
+            case .scan(let range):
+                if let range { model.range = range }
+                commandFilter = ""
+                model.startScan()
+            case .ports(let ports):
+                _ = try NetScan.parsePorts(ports)   // 先檢查，打錯就不改
+                model.portsText = ports
+            case .open(let ip, let tool):
+                let key = try model.openManualHost(ip)
+                if let tool {
+                    model.session(for: key).step = switch tool {
+                    case .ports: .ports
+                    case .snmp: .snmp
+                    case .modbus: .modbus
                     }
-                    .width(22)
-                    TableColumn("名稱") { h in Text(h.name ?? "—").textSelection(.enabled) }
-                        .width(min: 100, ideal: 140)
-                    TableColumn("IP") { h in Text(h.ip).monospacedDigit().textSelection(.enabled) }
-                        .width(min: 110, ideal: 120)
-                    TableColumn("製造商") { h in Text(h.vendor ?? "") }
-                        .width(min: 100, ideal: 130)
-                    TableColumn("服務") { h in
-                        Text(h.ports.map { $0.service.isEmpty ? "\($0.port)" : $0.service }.joined(separator: " · "))
-                            .foregroundStyle(.secondary)
-                    }
-                    .width(min: 100, ideal: 150)
-                    TableColumn("MAC 位址") { h in Text(h.mac ?? "").font(.body.monospaced()).textSelection(.enabled) }
-                        .width(min: 130, ideal: 140)
+                    model.run(key: key)
                 }
-                .contextMenu(forSelectionType: ScanHost.ID.self) { ids in
-                    if let h = ids.first.flatMap({ model.hosts[$0] }) {
-                        Button("開啟主機頁") { open(key(h)) }
-                        Button(model.favoriteKey(for: h) == nil ? LocalizedStringKey("加入我的最愛") : "從我的最愛移除") {
-                            model.toggleFavorite(h)
-                        }
-                    }
-                } primaryAction: { ids in
-                    // 按兩下開主機頁
-                    if let h = ids.first.flatMap({ model.hosts[$0] }) { open(key(h)) }
-                }
-
-                HStack {
-                    Text(model.status).foregroundStyle(.secondary)
-                    Spacer()
-                    Text("按兩下一列打開主機頁").foregroundStyle(.secondary)
-                    Button("匯出 CSV") { model.exportCSV(shown) }.disabled(shown.isEmpty)
-                }
-                .font(.callout)
-                .padding(8)
+                open(key)
+            case .stop:
+                model.stopScan()
+            case .filter(let text):
+                commandFilter = text
             }
+            command = ""
+        } catch {
+            commandError = error.localizedDescription
+        }
     }
 
-}
+    /// 從結果推導的下一步：有 SNMP 的走訪、有 Modbus 的讀取、第一台打開
+    private var suggestions: [(command: String, label: LocalizedStringKey)] {
+        let all = model.sortedHosts
+        var out: [(String, LocalizedStringKey)] = []
+        if let h = all.first(where: { has($0, .snmp) }) { out.append(("snmp \(tail(h))", "走訪 \(h.name ?? h.ip)")) }
+        if let h = all.first(where: { has($0, .modbus) }) { out.append(("modbus \(tail(h))", "讀取 \(h.name ?? h.ip)")) }
+        if let h = all.first { out.append(("open \(tail(h))", "打開 \(h.name ?? h.ip)")) }
+        return out
+    }
 
+    // MARK: 巨字答案
+
+    @ViewBuilder private var answer: some View {
+        let all = model.sortedHosts
+        HStack(alignment: .bottom, spacing: 36) {
+            if model.scanTask != nil {
+                BigStat(value: "\(Int(model.progress * 100))%", label: LocalizedStringKey(model.status))
+                BigStat(value: "\(all.count)", label: "台已找到")
+            } else {
+                BigStat(value: "\(all.count)", label: "台在線", selected: filter == .all) { filter = .all }
+                BigStat(value: "\(model.openPortCount)", label: "個開放 port")
+                let snmp = all.filter { has($0, .snmp) }.count, modbus = all.filter { has($0, .modbus) }.count
+                BigStat(value: "\(snmp)", label: "台有 SNMP", selected: filter == .snmp) { filter = filter == .snmp ? .all : .snmp }
+                BigStat(value: "\(modbus)", label: "台有 Modbus", selected: filter == .modbus, attention: modbus > 0) {
+                    filter = filter == .modbus ? .all : .modbus
+                }
+            }
+            Spacer(minLength: 12)
+            if model.scanTask == nil {
+                VStack(alignment: .trailing, spacing: 6) {
+                    ForEach(suggestions, id: \.command) { s in
+                        Button { execute(s.command) } label: {
+                            HStack(spacing: 8) {
+                                Text(verbatim: s.command).font(Theme.mono(12, .bold))
+                                Text(s.label).font(.caption).foregroundStyle(.secondary)
+                            }
+                            .padding(.horizontal, 10).padding(.vertical, 5)
+                            .overlay(Rectangle().strokeBorder(.separator))
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help("執行 \(s.command)")
+                    }
+                }
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: all.count)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 14)
+    }
+
+    private var emptyState: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("按 ↩ 掃描 \(model.range)").font(Theme.mono(20, .bold))
+            Text("指令列已經帶入你目前的網段。也可以打 open 192.168.1.10 直接連一台，或 ports 22,80 改要掃的 port。")
+                .foregroundStyle(.secondary)
+            Text("第一次掃描時 macOS 會詢問「區域網路」權限，請按允許。")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: 560, alignment: .leading)
+        .padding(20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    // MARK: 列表
+
+    @ViewBuilder private var results: some View {
+        VStack(spacing: 0) {
+            Table(shown, selection: $selection) {
+                TableColumn("") { h in
+                    let starred = model.favoriteKey(for: h) != nil
+                    Button { model.toggleFavorite(h) } label: {
+                        Image(systemName: starred ? "star.fill" : "star")
+                            .foregroundStyle(starred ? Color.primary : Color.secondary)
+                            .contentTransition(.symbolEffect(.replace))
+                            .animation(.easeOut(duration: 0.2), value: starred)
+                    }
+                    .buttonStyle(.plain)
+                    .help(starred ? LocalizedStringKey("從我的最愛移除") : "加入我的最愛")
+                    .accessibilityLabel(starred ? LocalizedStringKey("從我的最愛移除") : "加入我的最愛")
+                }
+                .width(22)
+                TableColumn("位址") { h in Text(verbatim: tail(h)).font(Theme.mono(17, .bold)) }
+                    .width(min: 52, ideal: 60)
+                TableColumn("名稱") { h in Text(h.name ?? "—").textSelection(.enabled) }
+                    .width(min: 90, ideal: 130)
+                TableColumn("開放 port") { h in
+                    Text(h.ports.map { $0.service.isEmpty ? "\($0.port)" : "\($0.port) \($0.service)" }.joined(separator: " · "))
+                        .font(Theme.mono(12)).foregroundStyle(.secondary)
+                }
+                .width(min: 120, ideal: 180)
+                TableColumn("製造商") { h in Text(h.vendor ?? "").foregroundStyle(.secondary) }
+                    .width(min: 70, ideal: 90)
+                TableColumn("IP") { h in Text(h.ip).font(Theme.mono(12)).foregroundStyle(.secondary).textSelection(.enabled) }
+                    .width(min: 96, ideal: 105)
+                TableColumn("MAC 位址") { h in Text(h.mac ?? "").font(Theme.mono(12)).foregroundStyle(.secondary).textSelection(.enabled) }
+                    .width(min: 120, ideal: 130)
+            }
+            .alternatingRowBackgrounds(.disabled)   // 主機少時不要整片假條紋
+            .contextMenu(forSelectionType: ScanHost.ID.self) { ids in
+                if let h = ids.first.flatMap({ model.hosts[$0] }) {
+                    Button("開啟主機頁") { open(key(h)) }
+                    Button(model.favoriteKey(for: h) == nil ? LocalizedStringKey("加入我的最愛") : "從我的最愛移除") {
+                        model.toggleFavorite(h)
+                    }
+                }
+            } primaryAction: { ids in
+                // 按兩下開主機頁
+                if let h = ids.first.flatMap({ model.hosts[$0] }) { open(key(h)) }
+            }
+
+            HStack {
+                if !commandFilter.isEmpty {
+                    Button("清除過濾「\(commandFilter)」") { commandFilter = "" }.controlSize(.small)
+                }
+                Text(model.status).foregroundStyle(.secondary)
+                Spacer()
+                Text("按兩下一列打開主機頁").foregroundStyle(.secondary)
+                Button("匯出 CSV") { model.exportCSV(shown) }.disabled(shown.isEmpty)
+            }
+            .font(.callout)
+            .padding(8)
+        }
+    }
+}
 // MARK: 我的最愛
 
 struct FavoritesView: View {
@@ -696,15 +815,26 @@ struct FavoritesView: View {
         } else {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    Text("「重掃最愛」只掃這幾台，不掃整個網段。")
-                        .foregroundStyle(.secondary)
+                    PageHeading(command: "scan", title: "favorites",
+                                detail: String(localized: "「重掃最愛」只掃這幾台，不掃整個網段。"))
+                    let online = model.favorites.keys.filter { k in model.hosts.values.contains { $0.favoriteKey == k || "ip:\($0.ip)" == k } }.count
+                    HStack(alignment: .bottom, spacing: 36) {
+                        BigStat(value: "\(model.favorites.count)", label: "台最愛")
+                        if model.hasScanned {
+                            BigStat(value: "\(online)", label: "台這次在線")
+                            BigStat(value: "\(model.favorites.count - online)", label: "台沒回應", attention: model.favorites.count > online)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.bottom, 6)
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 320), spacing: 14)], spacing: 14) {
                         ForEach(favs, id: \.key) { key, saved in
                             card(key: key, saved: saved)
                         }
                     }
                 }
-                .padding(24)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 14)
             }
         }
     }
@@ -713,20 +843,23 @@ struct FavoritesView: View {
         let live = model.hosts.values.first { $0.favoriteKey == key || "ip:\($0.ip)" == key }
         let h = live ?? saved
         let (badge, color): (LocalizedStringKey, Color) =
-            live != nil ? ("在線", .green) : model.hasScanned ? ("這次沒回應", .secondary) : ("尚未掃描", .secondary)
+            live != nil ? ("在線", .green) : model.hasScanned ? ("這次沒回應", Theme.accent) : ("尚未掃描", .secondary)
         return Button { open(key) } label: {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Image(systemName: "star.fill").foregroundStyle(.yellow)
-                    Text(h.name ?? h.ip).font(.headline)
-                    Spacer()
-                    Text(badge).font(.caption).padding(.horizontal, 8).padding(.vertical, 2)
-                        .background(color.opacity(0.15), in: Capsule())
-                        .foregroundStyle(color)
+            HStack(alignment: .firstTextBaseline, spacing: 14) {
+                Text(verbatim: "." + (h.ip.split(separator: ".").last.map(String.init) ?? ""))
+                    .font(Theme.mono(34, .bold))
+                    .frame(minWidth: 72, alignment: .leading)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text(h.name ?? h.ip).font(.headline).lineLimit(1)
+                        Spacer()
+                        Text(badge).font(.caption.weight(.semibold))
+                            .foregroundStyle(color)
+                    }
+                    Text("\(h.ip) · \(h.mac ?? "—")").font(Theme.mono(12)).foregroundStyle(.secondary)
+                    Text(h.ports.map { "\($0.port)" }.joined(separator: " · "))
+                        .font(Theme.mono(12)).foregroundStyle(.secondary).lineLimit(1)
                 }
-                Text("\(h.ip) · \(h.mac ?? "—")").font(.callout.monospaced()).foregroundStyle(.secondary)
-                Text(h.ports.map { "\($0.port)/\($0.transport.rawValue)" }.joined(separator: " · "))
-                    .font(.callout).foregroundStyle(.secondary).lineLimit(1)
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -744,7 +877,7 @@ struct LocalNetworkBanner: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.accent)
             VStack(alignment: .leading, spacing: 4) {
                 Text("讀不到 MAC 位址與製造商").font(.callout.bold())
                 Text("NetScanner 可能沒有「區域網路」權限。請到「系統設定 › 隱私權與安全性 › 區域網路」打開 NetScanner，再重新掃描。每次重新編譯安裝新版本後，可能需要重新打開一次。")
@@ -758,7 +891,7 @@ struct LocalNetworkBanner: View {
             Button("重新掃描", action: rescan)
         }
         .padding(10)
-        .background(RoundedRectangle(cornerRadius: 8).fill(Color.orange.opacity(0.12)))
+        .background(RoundedRectangle(cornerRadius: 8).fill(Theme.accent.opacity(0.12)))
         .padding(.horizontal, 10)
         .padding(.bottom, 8)
     }
@@ -776,28 +909,42 @@ struct ConnectHostSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("直接連線到主機").font(.headline)
-            Text("不用先掃描，輸入 IP 就能對這台做 SNMP Walk 或 Modbus。").font(.callout).foregroundStyle(.secondary)
-            Form {
-                TextField("IP 位址", text: $ip, prompt: Text(verbatim: "192.168.1.50"))
-                Picker("先打開", selection: $tool) {
-                    ForEach(HostSession.Step.allCases, id: \.self) { Text($0.title).tag($0) }
+            // 跟「所有主機」的指令列同一個樣子：橙底標記 + 大號等寬輸入
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    Text(verbatim: tool.command)
+                        .font(Theme.mono(12, .bold))
+                        .foregroundStyle(Theme.onAccent)
+                        .padding(.horizontal, 7).padding(.vertical, 2)
+                        .background(Theme.accent)
+                        .accessibilityHidden(true)
+                    TextField("IP 位址", text: $ip, prompt: Text(verbatim: "192.168.1.50"))
+                        .textFieldStyle(.plain)
+                        .font(Theme.mono(26, .bold))
                 }
-                .pickerStyle(.segmented)
+                Rectangle().fill(.primary).frame(height: 2)
             }
+            Text("不用先掃描，輸入 IP 就能對這台做 SNMP Walk 或 Modbus。").font(.callout).foregroundStyle(.secondary)
+            Picker("先打開", selection: $tool) {
+                ForEach(HostSession.Step.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .fixedSize()
             if !ip.isEmpty && !valid {
-                Text("請輸入一個 IPv4 位址，例如 192.168.1.50").font(.callout).foregroundStyle(.red)
+                Label("請輸入一個 IPv4 位址，例如 192.168.1.50", systemImage: "exclamationmark.triangle.fill")
+                    .font(.callout).foregroundStyle(Theme.accent)
             }
             HStack {
                 Spacer()
                 Button("取消", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("開啟") { submit() }
+                    .buttonStyle(AccentButtonStyle())
                     .keyboardShortcut(.defaultAction)
                     .disabled(!valid)
             }
         }
         .padding(20)
-        .frame(width: 420)
+        .frame(width: 460)
         .onSubmit(submit)
     }
 

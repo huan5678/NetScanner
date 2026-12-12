@@ -61,7 +61,7 @@ enum StepState: Equatable {
     var color: Color {
         switch self {
         case .idle: .secondary
-        case .running: .accentColor
+        case .running: Theme.accent
         case .done: .green
         case .failed: .red
         }
@@ -78,6 +78,10 @@ enum StepState: Equatable {
         }
         var runTitle: LocalizedStringKey {
             switch self { case .ports: "掃描 Port"; case .snmp: "開始 Walk"; case .modbus: "讀取" }
+        }
+        /// 「所有主機」指令列上對應的指令
+        var command: String {
+            switch self { case .ports: "port"; case .snmp: "snmp"; case .modbus: "modbus" }
         }
     }
 
@@ -358,13 +362,9 @@ struct HostPageView: View {
 
     private func page(_ h: ScanHost, _ s: HostSession) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(h.name ?? h.ip).font(.system(size: 30, weight: .heavy)).textSelection(.enabled)
-                    Text([h.ip, h.mac, h.vendor].compactMap { $0 }.joined(separator: " · "))
-                        .font(.callout.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
-                }
-                Spacer()
+            let tail = "." + (h.ip.split(separator: ".").last.map(String.init) ?? "")
+            PageHeading(command: "open", title: h.name.map { "\(tail)  \($0)" } ?? h.ip,
+                        detail: [h.ip, h.mac, h.vendor].compactMap { $0 }.joined(separator: " · ")) {
                 let starred = model.favoriteKey(for: h) != nil
                 Button { model.toggleFavorite(h) } label: {
                     Label(starred ? LocalizedStringKey("我的最愛") : "加入最愛", systemImage: starred ? "star.fill" : "star")
@@ -383,24 +383,26 @@ struct HostPageView: View {
                 .labelsHidden()
                 .fixedSize()
                 .help("⌘1 Port · ⌘2 SNMP · ⌘3 Modbus")
-                ToolStatus(state: state(s), hint: hint(h, s))
-                    .layoutPriority(-1)   // 窄視窗時先截說明文字，不截按鈕
                 Spacer(minLength: 8)
                 if s.busy {
                     Button("停止", systemImage: "stop.fill", action: s.stop)
                         .fixedSize()
                 } else {
                     Button { model.run(key: key) } label: { Label(s.step.runTitle, systemImage: "play.fill") }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(AccentButtonStyle())
                         .fixedSize()
-                        .help("執行目前這個工具（⌘↩）")
+                        .help("執行目前這個工具（⌘↩）；在「所有主機」的指令列可以打 \(s.step.command) \(tail)")
                 }
             }
+
+            // 狀態獨立一行：跟工具切換、執行鈕擠在同一列時，窄視窗會被截成「沒偵…執行」
+            ToolStatus(state: state(s), hint: hint(h, s))
+                .frame(maxWidth: .infinity, alignment: .leading)
 
             if case .failed(let message) = state(s) {
                 Label(message, systemImage: "exclamationmark.triangle.fill")
                     .font(.callout)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(Theme.accent)
                     .lineLimit(4)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
@@ -411,11 +413,17 @@ struct HostPageView: View {
                 switch s.step {
                 case .ports:
                     Table(h.ports) {
-                        TableColumn("Port") { p in Text(verbatim: "\(p.port)/\(p.transport.rawValue)").font(.body.monospaced()) }
-                            .width(min: 70, ideal: 90)
+                        TableColumn("Port") { p in
+                            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                                Text(verbatim: "\(p.port)").font(Theme.mono(15, .bold))
+                                Text(verbatim: p.transport.rawValue).font(Theme.mono(11)).foregroundStyle(.secondary)
+                            }
+                        }
+                        .width(min: 80, ideal: 96)
                         TableColumn("服務") { p in Text(p.service) }.width(min: 80, ideal: 120)
-                        TableColumn("Banner") { p in Text(p.banner ?? "—").foregroundStyle(.secondary).textSelection(.enabled) }
+                        TableColumn("Banner") { p in Text(p.banner ?? "—").font(Theme.mono(12)).foregroundStyle(.secondary).textSelection(.enabled) }
                     }
+                    .alternatingRowBackgrounds(.disabled)
                     .stepFrame()
                 case .snmp: SNMPResults(step: s.snmp, search: search, ip: h.ip)
                 case .modbus: ModbusResults(step: s.modbus, search: search)
@@ -460,7 +468,7 @@ struct ToolStatus: View {
             switch state {
             case .running:
                 ProgressView().controlSize(.small)
-                Text("執行中…").foregroundStyle(Color.accentColor)
+                Text("執行中…").foregroundStyle(Theme.accent)
             case .done(let s):
                 Text("✓ " + s).foregroundStyle(.green)
             case .idle, .failed:
@@ -468,8 +476,8 @@ struct ToolStatus: View {
             }
         }
         .font(.callout)
-        .lineLimit(1)
-        .truncationMode(.middle)
+        .lineLimit(2)
+        .fixedSize(horizontal: false, vertical: true)
         .contentTransition(.opacity)
         .animation(.easeOut(duration: 0.18), value: state)
     }
@@ -477,10 +485,14 @@ struct ToolStatus: View {
 
 extension View {
     /// 展開中步驟的結果框
+    /// 不加外框：原本的 2px 強調色外框看起來像一直被選取或出錯
     func stepFrame() -> some View {
         frame(minHeight: 160, maxHeight: .infinity)
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.accentColor, lineWidth: 2))
+    }
+
+    /// 結果表格：不畫整片假條紋（資料少時看起來像有空列）
+    func resultTable() -> some View {
+        alternatingRowBackgrounds(.disabled).stepFrame()
     }
 }
 
@@ -572,11 +584,11 @@ struct SNMPResults: View {
                 TableColumn("名稱") { r in
                     Text(mib.name(for: r.oid)).textSelection(.enabled).help(mib.description(for: r.oid) ?? "")
                 }.width(min: 90, ideal: 150)
-                TableColumn("OID") { r in Text(r.oid.description).font(.body.monospaced()).textSelection(.enabled) }.width(min: 90, ideal: 150)
+                TableColumn("OID") { r in Text(r.oid.description).font(Theme.mono(12)).textSelection(.enabled) }.width(min: 90, ideal: 150)
                 TableColumn("型別") { r in Text(r.value.typeName) }.width(min: 60, ideal: 80)
                 TableColumn("值") { r in Text(mib.display(r.value, for: r.oid)).textSelection(.enabled) }.width(min: 120, ideal: 240)
             }
-            .stepFrame()
+            .resultTable()
             .onChange(of: search) { page = 0 }
             #if QA
             .onReceive(NotificationCenter.default.publisher(for: QARunner.selectFirstSNMPRow)) { _ in selection = shown.first?.id }
@@ -634,8 +646,8 @@ struct ModbusResults: View {
             }
             HStack(alignment: .top, spacing: 12) {
                 Table(Array(shown.page(page, size: pageSize)), selection: $selection) {
-                    TableColumn("位址") { r in Text(String(r.address)).monospacedDigit() }.width(min: 50, ideal: 70)
-                    TableColumn("原始值") { r in Text(r.raw).font(.body.monospaced()) }.width(min: 80, ideal: 130)
+                    TableColumn("位址") { r in Text(String(r.address)).font(Theme.mono(13, .bold)) }.width(min: 50, ideal: 70)
+                    TableColumn("原始值") { r in Text(r.raw).font(Theme.mono(12)).foregroundStyle(.secondary) }.width(min: 80, ideal: 130)
                     TableColumn("值") { r in Text(r.value).textSelection(.enabled) }
                 }
                 .contextMenu(forSelectionType: ModbusFormat.Row.ID.self) { ids in
@@ -643,7 +655,7 @@ struct ModbusResults: View {
                         Button("寫入這個位址…") { selection = id; writing = true }
                     }
                 }
-                .stepFrame()
+                .resultTable()
                 .onChange(of: search) { page = 0 }
                 if !step.units.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
@@ -651,7 +663,7 @@ struct ModbusResults: View {
                         List(step.units) { u in
                             Button { step.unit = u.unit } label: {
                                 HStack {
-                                    Text(verbatim: "Unit \(u.unit)").monospacedDigit()
+                                    Text(verbatim: "Unit \(u.unit)").font(Theme.mono(12, .bold))
                                     Spacer()
                                     Text(u.status).foregroundStyle(.secondary)
                                     if u.unit == step.unit { Image(systemName: "checkmark") }
@@ -853,6 +865,13 @@ struct SNMPSettingsSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 6) {
+                PageHeading(command: "snmp", title: hostName)
+                // 中文說明用系統字；等寬字會把中文字距拉開
+                Text("SNMP 連線設定").font(.callout).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding([.horizontal, .top], 20)
             Form {
                 Section {
                     Picker("版本", selection: $draft.version) {
@@ -860,8 +879,6 @@ struct SNMPSettingsSheet: View {
                     }
                     .pickerStyle(.segmented)
                     TextField(String("Port"), value: $draft.port, format: .number.grouping(.never)).formRow("Port")
-                } header: {
-                    Text("SNMP 連線設定 · \(hostName)").font(.headline)
                 } footer: {
                     Text("Port 1～65535，SNMP 預設 161。").foregroundStyle(.secondary)
                 .multilineTextAlignment(.leading)
@@ -903,20 +920,21 @@ struct SNMPSettingsSheet: View {
             HStack {
                 Button("忘記這台的設定", role: .destructive) { confirmForget = true }
                 Spacer()
-                if let problem { Text(problem).font(.callout).foregroundStyle(.red) }
+                if let problem { Text(problem).font(.callout).foregroundStyle(Theme.accent) }
                 Button("取消", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("完成") {
                     step.creds = draft
                     step.remember = remember
                     dismiss()
                 }
+                .buttonStyle(AccentButtonStyle())
                 .keyboardShortcut(.defaultAction)
                 .disabled(problem != nil)
             }
             .padding(16)
         }
         // 高度跟著內容：v1/v2c 欄位少，v3 多
-        .frame(width: 520, height: draft.version == .v3 ? 580 : 340)   // v3 放不下時表單可捲動；不超過最小視窗高度
+        .frame(width: 520, height: draft.version == .v3 ? 590 : 400)   // v3 放不下時表單可捲動；不超過最小視窗高度
         .onAppear {
             draft = step.creds
             remember = step.remember

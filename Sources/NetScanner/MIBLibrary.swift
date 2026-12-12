@@ -100,9 +100,9 @@ struct MIBSection: View {
             VStack(alignment: .leading, spacing: 4) {
                 if library.index.unresolved > 0 {
                     Text("有 \(library.index.unresolved) 個定義找不到上層節點：請把它 IMPORTS 的 MIB 檔也一起匯入。")
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(Theme.accent)
                 }
-                if let e = library.error { Text(e).foregroundStyle(.red) }
+                if let e = library.error { Text(e).foregroundStyle(Theme.accent) }
                 Text("匯入後，結果的名稱、列舉值（例如 up (1)）與說明會改用 MIB 的定義；所有主機共用。")
                     .foregroundStyle(.secondary)
             }
