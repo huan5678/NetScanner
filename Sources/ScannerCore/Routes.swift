@@ -236,10 +236,31 @@ public struct RouteProfile: Codable, Equatable, Identifiable, Sendable {
     public var order: [String]
     public var configs: [String: ServiceConfig]
     public var routes: [String: [StaticRoute]]
+    public var trigger: RouteTrigger?   // 舊版存的設定檔沒有這個欄位，讀進來是 nil
     public var id: String { name }
-    public init(name: String, order: [String], configs: [String: ServiceConfig], routes: [String: [StaticRoute]]) {
-        self.name = name; self.order = order; self.configs = configs; self.routes = routes
+    public init(name: String, order: [String], configs: [String: ServiceConfig], routes: [String: [StaticRoute]],
+                trigger: RouteTrigger? = nil) {
+        self.name = name; self.order = order; self.configs = configs; self.routes = routes; self.trigger = trigger
     }
+}
+
+/// 設定檔的自動套用條件：網路服務（nil = 任何服務）與預設 gateway 所在網段（空字串 = 不看）
+public struct RouteTrigger: Codable, Equatable, Sendable {
+    public var service: String?
+    public var subnet: String
+    public init(service: String? = nil, subnet: String = "") { self.service = service; self.subnet = subnet }
+    /// 兩個條件都沒設就不算數，免得任何網路都符合
+    public var isEmpty: Bool { service == nil && subnet.trimmingCharacters(in: .whitespaces).isEmpty }
+}
+
+/// 這台 Mac 目前對外的網路：路由表第一條 default 走的介面、gateway，以及對應的網路服務
+public struct NetworkState: Equatable, Sendable {
+    public let service: String?
+    public let device: String
+    public let gateway: String?
+    public init(service: String?, device: String, gateway: String?) { self.service = service; self.device = device; self.gateway = gateway }
+    /// 用來判斷「同一個網路」：同一張網卡、同一個 gateway
+    public var key: String { "\(device)|\(gateway ?? "")" }
 }
 
 extension Routes {
@@ -269,5 +290,39 @@ extension Routes {
     /// DHCP 拿到的位址每次可能不同，兩邊都是 DHCP 就算一樣
     static func sameSetting(_ a: ServiceConfig, _ b: ServiceConfig) -> Bool {
         a.manual == b.manual && (!a.manual || (a.ip == b.ip && a.mask == b.mask && a.router == b.router))
+    }
+}
+
+// MARK: - 自動套用
+
+extension Routes {
+    public static func state(table: [RouteEntry], services: [NetworkService]) -> NetworkState? {
+        guard let d = table.first(where: { $0.destination == "default" }) else { return nil }
+        return NetworkState(service: services.first { $0.device == d.netif }?.name, device: d.netif,
+                            gateway: IPv4.parse(d.gateway) != nil ? d.gateway : nil)
+    }
+
+    /// "10.10.1.0/24" → (網段, 遮罩)；位址或前綴長度不對就丟錯
+    public static func cidr(_ text: String) throws -> (network: UInt32, mask: UInt32) {
+        let parts = text.trimmingCharacters(in: .whitespaces).split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count == 2, let ip = IPv4.parse(String(parts[0])), let bits = Int(parts[1]), (0...32).contains(bits) else {
+            throw RouteError.invalid(String(localized: "網段格式要像 10.10.1.0/24：\(text)"))
+        }
+        let mask: UInt32 = bits == 0 ? 0 : UInt32.max << (32 - bits)
+        return (ip & mask, mask)
+    }
+
+    public static func matches(_ t: RouteTrigger, _ s: NetworkState) -> Bool {
+        guard !t.isEmpty else { return false }
+        if let svc = t.service, svc != s.service { return false }
+        let subnet = t.subnet.trimmingCharacters(in: .whitespaces)
+        guard !subnet.isEmpty else { return true }
+        guard let (net, mask) = try? cidr(subnet), let gw = s.gateway.flatMap({ IPv4.parse($0) }) else { return false }
+        return gw & mask == net
+    }
+
+    /// 列表裡第一組符合的設定檔
+    public static func match(_ profiles: [RouteProfile], _ s: NetworkState) -> RouteProfile? {
+        profiles.first { $0.trigger.map { matches($0, s) } ?? false }
     }
 }

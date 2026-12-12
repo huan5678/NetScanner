@@ -598,3 +598,25 @@
 "⌘1 Port · ⌘2 SNMP · ⌘3 Modbus · ⌘4 Trace · ⌘5 Traffic" = "⌘1 Port · ⌘2 SNMP · ⌘3 Modbus · ⌘4 Trace · ⌘5 Traffic";
 "監看中 · 每 %lld 秒 · 第 %lld 次 · 讀取失敗 %lld 次 · %@ 位元計數器" = "Monitoring · every %lld s · read %lld · %lld failed · %@-bit counters";
 "每 %lld 秒" = "every %lld s";
+
+"網段格式要像 10.10.1.0/24：%@" = "Subnet must look like 10.10.1.0/24: %@";
+"「%@」的自動套用條件" = "Auto-apply conditions for “%@”";
+"偵測到符合的網路時通知我" = "Notify me when a matching network is detected";
+"只會提醒，不會自己改設定。按通知裡的「套用…」後，一樣先列出要執行的指令，再輸入管理員密碼。同一個網路只提醒一次，換網路後才會再提醒。" = "It only reminds you and never changes settings on its own. “Apply…” in the notification lists the commands first, then asks for an admin password. Each network is reminded once, until you switch networks.";
+"符合「%@」，但目前的設定跟它不同。" = "Matches “%@”, but the current settings differ.";
+"符合「%@」，設定相同。" = "Matches “%@”; settings are the same.";
+"沒有符合條件的設定檔。" = "No profile matches this network.";
+"套用「%@」…" = "Apply “%@”…";
+"網路服務" = "Network service";
+"預設 gateway 在" = "Default gateway in";
+"現在" = "Now";
+"符合 · 設定不同" = "Match · differs";
+"符合 · 設定相同" = "Match · same";
+"任何服務" = "Any service";
+"預設 gateway 在網段" = "Default gateway in subnet";
+"留白＝只看網路服務" = "Empty = service only";
+"用目前的網路" = "Use Current Network";
+"兩個條件都符合才算。網路服務選「任何服務」就只看 gateway 網段。按 Return 儲存網段。" = "Both conditions must match. Choose “Any service” to check the gateway subnet only. Press Return to save the subnet.";
+"略過" = "Skip";
+"偵測到「%@」的網路" = "“%@” network detected";
+"%@ 的 gateway 是 %@。要套用設定檔「%@」嗎？" = "%@’s gateway is %@. Apply the “%@” profile?";

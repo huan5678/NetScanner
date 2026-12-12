@@ -313,6 +313,23 @@ import SwiftUI
                 await routes.confirmProfile()
                 try? await Task.sleep(for: .milliseconds(500))
             },
+            Scenario(id: "16d-route-auto", title: "本機路由：設定檔的自動套用條件",
+                     expect: "設定檔區最上方顯示目前網路（服務、介面、gateway）與「符合『公司』，但目前的設定跟它不同」，右邊是橙色「套用『公司』…」；下面是三組設定檔的表格（公司那列的「現在」是橙色「符合 · 設定不同」）；再下面是「公司」的條件：網路服務、gateway 網段與「用目前的網路」；最後是「偵測到符合的網路時通知我」開關。") {
+                routes.pending = nil
+                selection.wrappedValue = .routes
+                await routes.reload()
+                guard let n = routes.network else { return }
+                let subnet = n.gateway.flatMap { IPv4.parse($0) }.map { IPv4.string($0 & 0xFFFF_FF00) + "/24" } ?? ""
+                routes.profiles = [
+                    RouteProfile(name: "公司", order: routes.services.map(\.name).reversed(), configs: [:], routes: [:],
+                                 trigger: RouteTrigger(service: n.service, subnet: subnet)),
+                    RouteProfile(name: "家裡", order: [], configs: [:], routes: [:], trigger: RouteTrigger(service: "Wi-Fi", subnet: "192.168.50.0/24")),
+                    RouteProfile(name: "機房", order: [], configs: [:], routes: [:], trigger: RouteTrigger(subnet: "10.20.0.0/16")),
+                ]
+                routes.profile = "公司"
+                await routes.refreshMatch()
+                try? await Task.sleep(for: .milliseconds(500))
+            },
             Scenario(id: "18-wake", title: "喚醒主機（Wake-on-LAN）",
                      expect: "主機頁標題右邊有「喚醒」按鈕（有 MAC 的主機才有）；標題下方一行灰字「已送出喚醒封包，等待 192.168.1.20 回應…」。") {
                 routes.pending = nil

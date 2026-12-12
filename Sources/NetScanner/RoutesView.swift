@@ -1,5 +1,7 @@
+import Network
 import ScannerCore
 import SwiftUI
+import UserNotifications
 
 /// 本機路由：服務順序（誰負責對外）、各服務的 IPv4 設定與永久靜態路由（哪些網段走哪個 gateway）
 @Observable @MainActor final class RoutesModel {
@@ -28,6 +30,54 @@ import SwiftUI
     }
     var profile: String?   // 選取的設定檔名稱
 
+    // MARK: 自動套用
+    enum Match: Equatable { case same(String), different(String) }
+    /// 目前網路符合哪一組設定檔，以及這台是不是已經是那組設定
+    private(set) var match: Match?
+    var autoNotify = UserDefaults.standard.object(forKey: "routeAutoNotify") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(autoNotify, forKey: "routeAutoNotify") }
+    }
+    @ObservationIgnored var watcher: AnyObject?    // 網路變化監看（NWPathMonitor）
+    @ObservationIgnored private var notified = ""   // 已經提醒過的「網路＋設定檔」，換網路才會再提醒
+
+    var network: NetworkState? { Routes.state(table: table, services: services) }
+
+    func setTrigger(_ t: RouteTrigger?, for name: String) {
+        guard let i = profiles.firstIndex(where: { $0.name == name }) else { return }
+        profiles[i].trigger = t
+        Task { await refreshMatch() }
+    }
+
+    /// 比對目前網路；符合時再看設定是否已經相同（相同就不必提醒）
+    func refreshMatch() async {
+        guard let n = network, let p = Routes.match(profiles, n) else { match = nil; return }
+        let now = await current()
+        let plan = try? Routes.plan(p, services: services, configs: now.configs, routes: now.routes)
+        match = (plan?.commands.isEmpty ?? false) ? .same(p.name) : .different(p.name)
+    }
+
+    /// 網路變了（插拔網卡、換 Wi‑Fi、gateway 改變）：重新讀取並比對，符合又不同時提醒一次
+    func networkChanged() async {
+        if orderChanged || serviceChanged {
+            // 本機路由頁有還沒套用的修改：不重新讀取（會蓋掉正在編輯的內容），只更新路由表再比對
+            table = await Routes.table()
+            await refreshMatch()
+        } else {
+            await reload()
+        }
+        guard autoNotify, let n = network, case .different(let name) = match else { return }
+        let key = n.key + "|" + name
+        guard key != notified else { return }
+        notified = key
+        // App 在前景時本機路由頁已經有提示，不另外跳通知
+        if !NSApp.isActive { RouteNotifier.shared.post(profile: name, service: n.service ?? n.device, gateway: n.gateway) }
+    }
+
+    func confirm(profileNamed name: String) async {
+        profile = name
+        await confirmProfile()
+    }
+
     /// 讀這台每個服務目前的 IP 設定與靜態路由
     private func current() async -> (configs: [String: ServiceConfig], routes: [String: [StaticRoute]]) {
         var c: [String: ServiceConfig] = [:], r: [String: [StaticRoute]] = [:]
@@ -44,7 +94,9 @@ import SwiftUI
         guard !name.isEmpty else { return }
         await reload()
         let now = await current()
-        let p = RouteProfile(name: name, order: services.map(\.name), configs: now.configs, routes: now.routes)
+        // 覆蓋同名設定檔時保留它的自動套用條件
+        let p = RouteProfile(name: name, order: services.map(\.name), configs: now.configs, routes: now.routes,
+                             trigger: profiles.first { $0.name == name }?.trigger)
         if let i = profiles.firstIndex(where: { $0.name == name }) { profiles[i] = p } else { profiles.append(p) }
         profile = name
         notice = String(localized: "已把目前的設定存成「\(name)」")
@@ -89,6 +141,7 @@ import SwiftUI
         await loadService()
         table = await Routes.table()
         loading = false
+        await refreshMatch()
     }
 
     func loadService() async {
@@ -192,31 +245,83 @@ struct RoutesView: View {
         }
     }
 
+    private func networkBanner(_ n: NetworkState) -> some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: "\(n.service ?? n.device)（\(n.device)）· gateway \(n.gateway ?? "—")").font(Theme.mono(12))
+                switch model.match {
+                case .different(let name): Text("符合「\(name)」，但目前的設定跟它不同。").font(.callout.weight(.semibold))
+                case .same(let name): Text("符合「\(name)」，設定相同。").font(.callout).foregroundStyle(.secondary)
+                case nil: Text("沒有符合條件的設定檔。").font(.callout).foregroundStyle(.secondary)
+                }
+            }
+            Spacer()
+            if case .different(let name) = model.match {
+                Button("套用「\(name)」…") { Task { await model.confirm(profileNamed: name) } }
+                    .buttonStyle(AccentButtonStyle())
+            }
+        }
+        .padding(10)
+        .background(.background, in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(.quaternary))
+    }
+
+    private var profileList: some View {
+        Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
+            GridRow {
+                Text("設定檔"); Text("網路服務"); Text("預設 gateway 在"); Text("現在")
+            }
+            .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            ForEach(model.profiles) { p in
+                let state: (LocalizedStringKey, Bool) = switch model.match {
+                case .different(p.name): ("符合 · 設定不同", true)
+                case .same(p.name): ("符合 · 設定相同", false)
+                default: ("—", false)
+                }
+                GridRow {
+                    Button { model.profile = p.name } label: {
+                        Text(p.name).fontWeight(model.profile == p.name ? .bold : .regular)
+                            .underline(model.profile == p.name)
+                    }
+                    .buttonStyle(.plain)
+                    Text(p.trigger.map { $0.service ?? String(localized: "任何服務") } ?? "—")
+                    Text(verbatim: p.trigger.map { $0.subnet.isEmpty ? "—" : $0.subnet } ?? "—").font(Theme.mono(12))
+                    Text(state.0).font(.caption.weight(state.1 ? .bold : .regular))
+                        .foregroundStyle(state.1 ? Theme.accent : .secondary)
+                }
+            }
+        }
+    }
+
     @State private var naming = false
     @State private var newName = ""
     @State private var confirmDelete = false
 
     private var profileSection: some View {
         Panel(title: "設定檔", footer: "把服務順序、各服務的 IP 設定和靜態路由存成一組，例如「公司」「家裡」，之後一鍵切換。套用前會列出要執行的指令。") {
+            if let n = model.network { networkBanner(n) }
             if model.profiles.isEmpty {
                 Text("還沒有設定檔。先把下面的順序與服務設定調好，再按「存成設定檔…」。").foregroundStyle(.secondary)
+                HStack { Spacer(); Button("存成設定檔…") { newName = ""; naming = true } }
             } else {
-                HStack(spacing: 10) {
-                    Picker("設定檔", selection: $model.profile) {
-                        ForEach(model.profiles) { Text($0.name).tag(Optional($0.name)) }
+                profileList
+                Divider()
+                if let name = model.profile, let p = model.profiles.first(where: { $0.name == name }) {
+                    HStack {
+                        Text("「\(name)」的自動套用條件").font(.callout.weight(.semibold))
+                        Spacer()
+                        Button("刪除") { confirmDelete = true }
+                        Button("存成設定檔…") { newName = name; naming = true }
+                        Button("套用…") { Task { await model.confirmProfile() } }
                     }
-                    .labelsHidden()
-                    .fixedSize()
-                    Button("刪除") { confirmDelete = true }.disabled(model.profile == nil)
-                    Spacer()
-                    Button("存成設定檔…") { newName = model.profile ?? ""; naming = true }
-                    Button("套用設定檔…") { Task { await model.confirmProfile() } }
-                        .buttonStyle(AccentButtonStyle()).disabled(model.profile == nil)
+                    .controlSize(.small)
+                    TriggerEditor(model: model, profile: p).id(name)
                 }
             }
-            if model.profiles.isEmpty {
-                HStack { Spacer(); Button("存成設定檔…") { newName = ""; naming = true } }
-            }
+            Toggle("偵測到符合的網路時通知我", isOn: $model.autoNotify)
+                .onChange(of: model.autoNotify) { if model.autoNotify { RouteNotifier.shared.requestAuthorization() } }
+            Text("只會提醒，不會自己改設定。按通知裡的「套用…」後，一樣先列出要執行的指令，再輸入管理員密碼。同一個網路只提醒一次，換網路後才會再提醒。")
+                .font(.caption).foregroundStyle(.secondary)
             if let n = model.notice { Text(n).font(.callout).foregroundStyle(.secondary) }
         }
         .onAppear { if model.profile == nil { model.profile = model.profiles.first?.name } }
@@ -332,4 +437,132 @@ struct RoutesView: View {
             }
         }
     }
+}
+
+// MARK: 自動套用條件
+
+/// 選取那組設定檔的條件：網路服務與預設 gateway 所在網段
+struct TriggerEditor: View {
+    @Bindable var model: RoutesModel
+    let profile: RouteProfile
+    @State private var subnet = ""
+    @State private var error: String?
+
+    private var service: Binding<String?> {
+        Binding(get: { profile.trigger?.service },
+                set: { save(service: $0, subnet: profile.trigger?.subnet ?? "") })
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 16) {
+                Picker("網路服務", selection: service) {
+                    Text("任何服務").tag(String?.none)
+                    ForEach(model.services) { Text($0.name).tag(Optional($0.name)) }
+                }
+                .frame(minWidth: 230, maxWidth: 320)
+                Text("預設 gateway 在網段")
+                TextField("預設 gateway 在網段", text: $subnet, prompt: Text("留白＝只看網路服務"))
+                    .labelsHidden()
+                    .font(.body.monospaced())
+                    .frame(maxWidth: 240)
+                    .onSubmit { commitSubnet() }
+                Button("用目前的網路") { useCurrent() }.disabled(model.network == nil)
+            }
+            if let error { Text(error).font(.callout).foregroundStyle(Theme.accent) }
+            Text("兩個條件都符合才算。網路服務選「任何服務」就只看 gateway 網段。按 Return 儲存網段。")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .onAppear { subnet = profile.trigger?.subnet ?? "" }
+        .onDisappear { commitSubnet() }
+    }
+
+    private func commitSubnet() {
+        save(service: profile.trigger?.service, subnet: subnet)
+    }
+
+    private func save(service: String?, subnet raw: String) {
+        let text = raw.trimmingCharacters(in: .whitespaces)
+        if !text.isEmpty {
+            do { _ = try Routes.cidr(text) } catch { self.error = error.localizedDescription; return }
+        }
+        error = nil
+        let t = RouteTrigger(service: service, subnet: text)
+        model.setTrigger(t.isEmpty ? nil : t, for: profile.name)
+    }
+
+    /// 用目前的網路：服務與 gateway 所在的 /24
+    private func useCurrent() {
+        guard let n = model.network else { return }
+        var text = ""
+        if let gw = n.gateway.flatMap({ IPv4.parse($0) }) { text = IPv4.string(gw & 0xFFFF_FF00) + "/24" }
+        subnet = text
+        save(service: n.service, subnet: text)
+    }
+}
+
+// MARK: 網路變化與通知
+
+
+extension RoutesModel {
+    /// 網路變化後等 2 秒（讓 DHCP、路由表穩定）再比對；連續變化只算最後一次
+    func startWatching() {
+        let monitor = NWPathMonitor()
+        var pending: Task<Void, Never>?
+        monitor.pathUpdateHandler = { [weak self] _ in
+            Task { @MainActor in
+                pending?.cancel()
+                pending = Task {
+                    try? await Task.sleep(for: .seconds(2))
+                    guard !Task.isCancelled else { return }
+                    await self?.networkChanged()
+                }
+            }
+        }
+        monitor.start(queue: .main)
+        // ponytail: monitor 跟著 App 存活，不另外停止
+        watcher = monitor
+    }
+}
+
+/// 偵測到符合的網路時跳 macOS 通知；按「套用…」會打開本機路由頁並列出要執行的指令
+@MainActor final class RouteNotifier: NSObject, UNUserNotificationCenterDelegate {
+    static let shared = RouteNotifier()
+    var onApply: ((String) -> Void)?
+    private let center = UNUserNotificationCenter.current()
+
+    override private init() {
+        super.init()
+        center.delegate = self
+        let apply = UNNotificationAction(identifier: "apply", title: String(localized: "套用…"), options: [.foreground])
+        let skip = UNNotificationAction(identifier: "skip", title: String(localized: "略過"))
+        center.setNotificationCategories([UNNotificationCategory(identifier: "routeProfile", actions: [apply, skip], intentIdentifiers: [])])
+    }
+
+    func requestAuthorization() {
+        center.requestAuthorization(options: [.alert, .sound]) { _, _ in }
+    }
+
+    func post(profile: String, service: String, gateway: String?) {
+        requestAuthorization()
+        let c = UNMutableNotificationContent()
+        c.title = String(localized: "偵測到「\(profile)」的網路")
+        c.body = String(localized: "\(service) 的 gateway 是 \(gateway ?? "—")。要套用設定檔「\(profile)」嗎？")
+        c.categoryIdentifier = "routeProfile"
+        c.userInfo = ["profile": profile]
+        center.add(UNNotificationRequest(identifier: "routeProfile", content: c, trigger: nil))
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        guard let name = response.notification.request.content.userInfo["profile"] as? String else { return }
+        let id = response.actionIdentifier
+        guard id == "apply" || id == UNNotificationDefaultActionIdentifier else { return }
+        await MainActor.run {
+            NSApp.activate()
+            onApply?(name)
+        }
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async
+        -> UNNotificationPresentationOptions { [.banner] }
 }
