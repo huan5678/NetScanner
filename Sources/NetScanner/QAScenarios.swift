@@ -234,6 +234,11 @@ import SwiftUI
                 setSidebarWidth(250)
                 try? await Task.sleep(for: .milliseconds(400))
             },
+            Scenario(id: "16-routes", title: "本機路由",
+                     expect: "列出服務順序（含裝置名稱與上下移動鈕）、選中服務的 IPv4 設定與靜態路由、目前的路由表（不含 ARP 快取）；沒有設定欄。") {
+                selection.wrappedValue = .routes
+                try? await Task.sleep(for: .milliseconds(2000))   // 等 networksetup、netstat
+            },
         ]
     }
 

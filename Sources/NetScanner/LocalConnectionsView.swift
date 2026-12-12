@@ -61,52 +61,55 @@ struct LocalConnectionsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Picker("", selection: $model.filter) {
-                    ForEach(LocalModel.Filter.allCases, id: \.self) { Text(LocalizedStringKey($0.rawValue)) }
+            VStack(alignment: .leading, spacing: 0) {
+                PageHeading(command: "lsof", title: "-nP -i", detail: String(localized: "只列出目前使用者的程式；系統服務要在終端機執行 sudo lsof -nP -i")) {
+                    if model.loading { ProgressView().controlSize(.small) }
+                    Button("重新整理") { Task { await model.reload() } }
+                        .help("重新讀取本機連線（⌘R）")
+                        .disabled(model.loading)
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
-                Spacer()
-                if model.loading { ProgressView().controlSize(.small) }
-                Button("重新整理") { Task { await model.reload() } }
-                    .help("重新讀取本機連線（⌘R）")
-                    .disabled(model.loading)
+                // 大數字就是篩選：點了只看那一類
+                HStack(alignment: .bottom, spacing: 36) {
+                    BigStat(value: "\(model.sockets.count)", label: "個 socket", selected: model.filter == .all) { model.filter = .all }
+                    BigStat(value: "\(model.sockets.filter(\.isListening).count)", label: "個監聽中", selected: model.filter == .listening) {
+                        model.filter = model.filter == .listening ? .all : .listening
+                    }
+                    BigStat(value: "\(model.sockets.filter { $0.remote != nil }.count)", label: "個連線中", selected: model.filter == .connected) {
+                        model.filter = model.filter == .connected ? .all : .connected
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.vertical, 14)
             }
-            .padding(8)
+            .padding(.horizontal, 20)
+            .padding(.top, 14)
+            Divider()
 
             Table(shown, selection: $model.selection) {
                 TableColumn("程式") { s in Text(s.command).textSelection(.enabled) }
                     .width(min: 120, ideal: 160)
-                TableColumn("PID") { s in Text(String(s.pid)).monospacedDigit() }
+                TableColumn("PID") { s in Text(String(s.pid)).font(Theme.mono(12)).foregroundStyle(.secondary) }
                     .width(60)
                 TableColumn("協定") { s in Text("\(s.proto) \(s.family == "IPv6" ? "v6" : "v4")") }
                     .width(70)
-                TableColumn("本機位址") { s in Text(s.local).font(.body.monospaced()).textSelection(.enabled) }
+                TableColumn("本機位址") { s in Text(s.local).font(Theme.mono(13, .bold)).textSelection(.enabled) }
                     .width(min: 140, ideal: 200)
-                TableColumn("遠端位址") { s in Text(s.remote ?? "").font(.body.monospaced()).textSelection(.enabled) }
+                TableColumn("遠端位址") { s in Text(s.remote ?? "").font(Theme.mono(12)).foregroundStyle(.secondary).textSelection(.enabled) }
                     .width(min: 140, ideal: 220)
                 TableColumn("狀態") { s in
                     Text(s.state ?? (s.isListening ? "LISTEN" : ""))
-                        .foregroundStyle(s.isListening ? Color.green : Color.primary)
+                        .font(Theme.mono(12))
+                        .foregroundStyle(s.isListening ? Color.green : Color.secondary)
                 }
                 .width(min: 80, ideal: 100)
             }
+            .alternatingRowBackgrounds(.disabled)
             .contextMenu(forSelectionType: LocalSocket.ID.self) { ids in
                 if let s = model.sockets.first(where: { $0.id == ids.first }) {
                     Button("結束程式…") { model.pendingKill = s }
                 }
             }
 
-            HStack {
-                Text("\(model.sockets.filter(\.isListening).count) 個監聽 · \(model.sockets.filter { $0.remote != nil }.count) 個連線")
-                Spacer()
-                Text("只列出目前使用者的程式；系統服務要在終端機執行 sudo lsof -nP -i")
-            }
-            .font(.callout)
-            .foregroundStyle(.secondary)
-            .padding(8)
         }
         .task { await model.reload() }
         .onChange(of: refreshToken) { Task { await model.reload() } }
@@ -151,7 +154,7 @@ struct LocalDetails: View {
                 }
                 .formStyle(.grouped)
                 Button("結束程式…", role: .destructive) { model.pendingKill = s }
-                    .controlSize(.large)
+                    .buttonStyle(AccentButtonStyle())
                     .frame(maxWidth: .infinity)
                     .padding(12)
             }
