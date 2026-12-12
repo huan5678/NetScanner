@@ -11,6 +11,7 @@
 - **網段掃描**：支援 `192.168.0.5`、`192.168.0.90-110`、`10.0.0.1-10.0.0.50`、`192.168.0.0/24`，可用逗號、空白或換行一次輸入多段（單次上限 65,536 個位址）。
 - **找出在線主機**：ICMP ping（不需 root）＋ 常用 port 的 TCP 探測；有回 ARP 的主機即使擋 ping 也會列出。
 - **主機資訊**：名稱（DNS／mDNS 反查）、MAC 位址、製造商（IEEE OUI 對照表），隨機（私有）MAC 會特別標示。
+- **設備資料**：在「所有主機」點列尾的鉛筆、按右鍵選「編輯設備資料」，或在指令列輸入 `note .21`，直接在該列下方編輯別名、位置、資產編號、標籤、管理網址與備註。主機頁也有鉛筆按鈕。標籤可用逗號分隔或按 Return 加入。按「儲存」才會更新，清空別名會恢復原始名稱。搜尋欄可找別名、原始名稱、位置、資產編號與標籤。
 - **TCP port 掃描**：預設約 50 個常用 port，也可自訂（例如 `1-1024,3389`）；會抓服務 banner（例如 `SSH-2.0-OpenSSH`、HTTP 的 `Server:`）。
 - **單一視窗**：左側是主機清單，點一台進主機頁，用 Port｜SNMP｜Modbus｜Trace｜Traffic 分段切換五個工具（⌘1–5），每個工具各自執行（⌘↩）；右側設定欄只放目前工具的參數（⌥⌘I 開關）。
 - **SNMP Walk**：支援 v1、v2c、v3；v3 驗證可選 MD5、SHA-1、SHA-256、SHA-512，加密可選 DES、AES-128。可從任意 OID 開始走訪，結果分頁顯示（每頁 50～500 筆）、可過濾、匯出 CSV；每台主機的 community／v3 帳密存在 macOS 鑰匙圈（Keychain）。
@@ -141,6 +142,8 @@ xattr -dr com.apple.quarantine /Applications/NetScanner.app
 
 - 請只掃描你擁有或已獲授權的網路。
 - 只能取得**同一個子網段**內主機的 MAC 位址與製造商。
+- 設備資料保存在這台 Mac，與原始掃描結果分開，不會附加到掃描 CSV。有 MAC 時依 MAC 辨識，換 IP 仍可找到註記。沒有 MAC 時僅依 IP 保存，日後取得 MAC 不會自動沿用僅依 IP 保存的資料。不同現場若使用相同 IP 且都沒有 MAC，請先確認設備身分。
+- 管理網址只接受不含帳密的 HTTP 或 HTTPS 網址，點開啟按鈕才會交給瀏覽器。備註、網址與標籤不存入鑰匙圈，請勿填入密碼或權杖。
 - UDP 只掃上面列出的 6 個 port，因為每個協定都需要專用的查詢封包。沒有回應的 UDP port 無法判斷是關閉還是被防火牆丟掉，一律不列出；回 ICMP「port unreachable」的視為關閉。
 - 「本機連線」只看得到目前使用者的程式；系統服務請在終端機執行 `sudo lsof -nP -i`。
 - 「結束程式」只會結束選取的那一個 PID（不像 `pkill` 會用名稱一次結束所有同名程式），且會先確認。
@@ -152,6 +155,7 @@ Sources/ScannerCore/     掃描核心（無 UI，可單元測試）
   NetScan.swift          網段解析、ping、TCP 探測、ARP、DNS、掃描流程
   LocalSockets.swift     lsof 解析、結束程式
   Models.swift           資料結構、廠商查詢
+  DeviceDetails.swift    本機設備註記、設備識別與搜尋
   UDPProbe.swift         UDP 探測（DNS、NTP、NetBIOS、SNMP、SSDP、mDNS）
   BER.swift              ASN.1 BER 編碼／解碼、OID
   SNMP.swift             SNMP v1/v2c/v3（USM 驗證與加密）、walk

@@ -8,6 +8,7 @@ public enum Command: Equatable, Sendable {
     case ports(String)                 // 空字串 = 恢復常用 port
     case open(ip: String, tool: Tool?) // 打開主機頁，tool 有值就直接執行
     case stop
+    case note(String)                  // 編輯清單中的設備資料
     case ping(String)                  // 加進連線品質監測（完整 IP）
     case wake(String)                  // 完整 IP，或已正規化的 MAC（AA:BB:…）
     case filter(String)                // 不是指令的文字：過濾列表
@@ -36,6 +37,10 @@ public enum Command: Equatable, Sendable {
         case "scan": return .scan(rest.isEmpty ? nil : rest)
         case "ports": return .ports(rest)   // 「port .10」是對一台掃 port，「ports 22,80」是設定
         case "stop": return .stop
+        case "note":
+            // 只有 note 加有效目標才是指令，其他文字仍能用來搜尋。
+            if let ip = try? resolve(rest, base: base) { return .note(ip) }
+            return .filter(line)
         case "ping":
             guard !rest.isEmpty else { throw ParseError.missingTarget(verb) }
             return .ping(try resolve(rest, base: base))

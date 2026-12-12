@@ -51,11 +51,11 @@ enum RomanInput {
     private static weak var restricted: NSTextView?
 
     /// 依目前焦點決定要不要限制。焦點改變、視窗成為／不再是 key window、App 進入背景時呼叫。
-    static func update() {
+    static func update(restrict: Bool) {
         // 等焦點真正移到新欄位（共用的 field editor）後再判斷
         DispatchQueue.main.async {
             let editor = NSApp.isActive ? NSApp.keyWindow?.firstResponder as? NSTextView : nil
-            if let editor, !(editor.delegate is NSSearchField) {
+            if restrict, let editor, !(editor.delegate is NSSearchField) {
                 if saved == nil { saved = TISCopyCurrentKeyboardInputSource().takeRetainedValue() }
                 editor.inputContext?.allowedInputSourceLocales = [NSAllRomanInputSourcesLocaleIdentifier]
                 restricted = editor
@@ -92,6 +92,17 @@ enum SidebarItem: Hashable {
         didSet { UserDefaults.standard.set(portsText, forKey: "scanPorts") }
     }
     var hosts: [UInt32: ScanHost] = [:]
+    let devices = DeviceDirectory.shared
+    var deviceDraft: DeviceDraft?
+
+    func displayName(_ host: ScanHost) -> String { devices[host].name(for: host) ?? host.ip }
+
+    func editDevice(_ host: ScanHost) {
+        if deviceDraft?.matches(host) != true {
+            deviceDraft = DeviceDraft(host: host, details: devices[host])
+        }
+    }
+
     var favorites = Favorites.load() { didSet { Favorites.save(favorites) } }
     /// 看過的裝置，用來標出第一次出現的主機
     private var known = KnownDevices(keys: Set(UserDefaults.standard.stringArray(forKey: "knownDevices") ?? [])) {
@@ -341,15 +352,15 @@ struct ContentView: View {
         .onChange(of: columns) { QARunner.sidebarChanges += 1 }
         .task { await QARunner.runIfRequested(model: model, routes: routes, quality: quality, selection: $selection, showInspector: $showInspector, connecting: $connecting) }
         #endif
-        .onChange(of: focus) { RomanInput.update() }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in RomanInput.update() }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in RomanInput.update() }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in RomanInput.update() }
+        .onChange(of: focus) { RomanInput.update(restrict: focus != nil) }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in RomanInput.update(restrict: focus != nil) }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in RomanInput.update(restrict: focus != nil) }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in RomanInput.update(restrict: focus != nil) }
     }
 
     @ViewBuilder private var detail: some View {
         switch selection ?? .all {
-        case .all: AllHostsView(model: model, search: search, focus: $focus, connect: { connecting = true },
+        case .all: AllHostsView(model: model, search: $search, focus: $focus, connect: { connecting = true },
                                 ping: { quality.add($0); selection = .quality }) { selection = .host($0) }
         case .favorites: FavoritesView(model: model, search: search) { selection = .host($0) }
         case .local: LocalConnectionsView(model: local, search: search, refreshToken: localRefresh)
@@ -395,6 +406,7 @@ struct ContentView: View {
             page: page,
             scanning: model.scanTask != nil,
             hostBusy: session?.busy ?? false,
+            editingDevice: host.map { model.deviceDraft?.matches($0) == true } ?? false,
             hasHosts: !model.hosts.isEmpty,
             hasFavorites: !model.favorites.isEmpty,
             isFavorite: host.map { model.favoriteKey(for: $0) != nil } ?? false,
@@ -443,7 +455,7 @@ struct ContentView: View {
         case .routes: "過濾路由表"
         case .quality: "過濾名稱、IP"
         case .host: "過濾這台的結果"
-        default: "過濾名稱、IP、廠商、服務"
+        default: "搜尋名稱、位置、標籤或 IP"
         }
     }
 
@@ -454,7 +466,7 @@ struct ContentView: View {
         case .local: String(localized: "本機連線")
         case .routes: String(localized: "本機路由")
         case .quality: String(localized: "連線品質")
-        case .host(let key): model.host(for: key).map { $0.name ?? $0.ip } ?? "NetScanner"
+        case .host(let key): model.host(for: key).map { model.displayName($0) } ?? "NetScanner"
         }
     }
 
@@ -480,8 +492,7 @@ struct SidebarView: View {
     let search: String
 
     private func matches(_ h: ScanHost) -> Bool {
-        let q = search.lowercased()
-        return q.isEmpty || [h.name ?? "", h.ip, h.vendor ?? "", h.mac ?? ""].joined(separator: " ").lowercased().contains(q)
+        model.devices[h].matches(search, host: h)
     }
 
     var body: some View {
@@ -506,7 +517,7 @@ struct SidebarView: View {
                     Section("我的最愛") {
                         ForEach(favs, id: \.key) { key, saved in
                             let h = model.host(for: key) ?? saved
-                            HostRow(host: h, starred: true).tag(SidebarItem.host(key))
+                            HostRow(host: h, name: model.displayName(h), starred: true).tag(SidebarItem.host(key))
                         }
                     }
                 }
@@ -515,7 +526,7 @@ struct SidebarView: View {
                 if !list.isEmpty {
                     Section("主機 · \(list.count)") {
                         ForEach(list) { h in
-                            HostRow(host: h, starred: false).tag(SidebarItem.host(h.favoriteKey))
+                            HostRow(host: h, name: model.displayName(h), starred: false).tag(SidebarItem.host(h.favoriteKey))
                         }
                     }
                 }
@@ -548,7 +559,7 @@ struct CommandBar: View {
                     .font(Theme.mono(26, .bold))
                     .focused(focus, equals: .range)
                     .onSubmit(run)
-                    .help("scan 網段 · ports 22,80 · open .10 · snmp .30 · modbus .21 · ping .40 · wake .20 · stop；其他文字會過濾列表")
+                    .help("scan 網段 · ports 22,80 · open .10 · note .21 · snmp .30 · modbus .21 · ping .40 · wake .20 · stop；其他文字會過濾列表")
                 Text(model.scanTask == nil ? "↩ 執行　⌘R 重新掃描" : "stop 停止掃描")
                     .font(Theme.mono(12))
                     .foregroundStyle(.secondary)
@@ -644,10 +655,11 @@ struct BigStat: View {
 
 struct HostRow: View {
     let host: ScanHost
+    let name: String
     let starred: Bool
     var body: some View {
         HStack {
-            Label(host.name ?? host.ip, systemImage: starred ? "star.fill" : "desktopcomputer")
+            Label(name, systemImage: starred ? "star.fill" : "desktopcomputer")
                 .lineLimit(1)
             Spacer()
             Text(verbatim: "." + (host.ip.split(separator: ".").last.map(String.init) ?? ""))
@@ -664,13 +676,12 @@ struct AllHostsView: View {
     enum Filter: Hashable { case all, snmp, modbus, new }
 
     @Bindable var model: AppModel
-    let search: String
+    @Binding var search: String
     var focus: FocusState<InputField?>.Binding
     let connect: () -> Void
     let ping: (UInt32) -> Void
     let open: (String) -> Void
     @State private var filter = Filter.all
-    @State private var selection: ScanHost.ID?
     @State private var command = ""
     @State private var commandFilter = ""
     @State private var commandError: String?
@@ -685,12 +696,9 @@ struct AllHostsView: View {
     }
 
     private var shown: [ScanHost] {
-        let q = (search.isEmpty ? commandFilter : search).lowercased()
+        let q = search.isEmpty ? commandFilter : search
         return model.sortedHosts.filter { h in
-            guard has(h, filter) else { return false }
-            guard !q.isEmpty else { return true }
-            let hay = [h.name ?? "", h.ip, h.vendor ?? "", h.mac ?? ""] + h.ports.map { "\($0.port) \($0.service) \($0.banner ?? "")" }
-            return hay.joined(separator: " ").lowercased().contains(q)
+            has(h, filter) && (q.isEmpty || model.devices[h].matches(q, host: h, includeServices: true))
         }
     }
 
@@ -745,6 +753,16 @@ struct AllHostsView: View {
                 open(key)
             case .stop:
                 model.stopScan()
+            case .note(let ip):
+                guard let address = IPv4.parse(ip), let host = model.hosts[address] else {
+                    commandError = String(localized: "清單中沒有這台主機，請先加入主機。")
+                    return
+                }
+                search = ""
+                commandFilter = ""
+                filter = .all
+                model.editDevice(host)
+                focus.wrappedValue = nil
             case .ping(let ip):
                 ping(IPv4.parse(ip)!)
             case .wake(let target):
@@ -771,11 +789,11 @@ struct AllHostsView: View {
     private var suggestions: [(command: String, label: LocalizedStringKey)] {
         let all = model.sortedHosts
         var out: [(String, LocalizedStringKey)] = []
-        if let h = all.first(where: { has($0, .new) }) { out.append(("open \(tail(h))", "查看新裝置 \(h.name ?? h.ip)")) }
-        if let h = all.first(where: { has($0, .snmp) }) { out.append(("snmp \(tail(h))", "走訪 \(h.name ?? h.ip)")) }
-        if let h = all.first(where: { has($0, .modbus) }) { out.append(("modbus \(tail(h))", "讀取 \(h.name ?? h.ip)")) }
+        if let h = all.first(where: { has($0, .new) }) { out.append(("open \(tail(h))", "查看新裝置 \(model.displayName(h))")) }
+        if let h = all.first(where: { has($0, .snmp) }) { out.append(("snmp \(tail(h))", "走訪 \(model.displayName(h))")) }
+        if let h = all.first(where: { has($0, .modbus) }) { out.append(("modbus \(tail(h))", "讀取 \(model.displayName(h))")) }
         // 新裝置剛好是第一台時不要出現兩個一樣的指令
-        if let h = all.first, !out.contains(where: { $0.0 == "open \(tail(h))" }) { out.append(("open \(tail(h))", "打開 \(h.name ?? h.ip)")) }
+        if let h = all.first, !out.contains(where: { $0.0 == "open \(tail(h))" }) { out.append(("open \(tail(h))", "打開 \(model.displayName(h))")) }
         return out
     }
 
@@ -843,56 +861,8 @@ struct AllHostsView: View {
 
     @ViewBuilder private var results: some View {
         VStack(spacing: 0) {
-            Table(shown, selection: $selection) {
-                TableColumn("") { h in
-                    let starred = model.favoriteKey(for: h) != nil
-                    Button { model.toggleFavorite(h) } label: {
-                        Image(systemName: starred ? "star.fill" : "star")
-                            .foregroundStyle(starred ? Color.primary : Color.secondary)
-                            .contentTransition(.symbolEffect(.replace))
-                            .animation(.easeOut(duration: 0.2), value: starred)
-                    }
-                    .buttonStyle(.plain)
-                    .help(starred ? LocalizedStringKey("從我的最愛移除") : "加入我的最愛")
-                    .accessibilityLabel(starred ? LocalizedStringKey("從我的最愛移除") : "加入我的最愛")
-                }
-                .width(22)
-                TableColumn("位址") { h in
-                    HStack(spacing: 6) {
-                        Text(verbatim: tail(h)).font(Theme.mono(17, .bold))
-                        if has(h, .new) {
-                            Text("新").font(.caption.bold()).foregroundStyle(Theme.accent)
-                                .help("第一次在這個網路上看到這台裝置")
-                        }
-                    }
-                }
-                    .width(min: 52, ideal: 60)
-                TableColumn("名稱") { h in Text(h.name ?? "—").textSelection(.enabled) }
-                    .width(min: 90, ideal: 130)
-                TableColumn("開放 port") { h in
-                    Text(h.ports.map { $0.service.isEmpty ? "\($0.port)" : "\($0.port) \($0.service)" }.joined(separator: " · "))
-                        .font(Theme.mono(12)).foregroundStyle(.secondary)
-                }
-                .width(min: 120, ideal: 180)
-                TableColumn("製造商") { h in Text(h.vendor ?? "").foregroundStyle(.secondary) }
-                    .width(min: 70, ideal: 90)
-                TableColumn("IP") { h in Text(h.ip).font(Theme.mono(12)).foregroundStyle(.secondary).textSelection(.enabled) }
-                    .width(min: 96, ideal: 105)
-                TableColumn("MAC 位址") { h in Text(h.mac ?? "").font(Theme.mono(12)).foregroundStyle(.secondary).textSelection(.enabled) }
-                    .width(min: 120, ideal: 130)
-            }
-            .alternatingRowBackgrounds(.disabled)   // 主機少時不要整片假條紋
-            .contextMenu(forSelectionType: ScanHost.ID.self) { ids in
-                if let h = ids.first.flatMap({ model.hosts[$0] }) {
-                    Button("開啟主機頁") { open(key(h)) }
-                    Button(model.favoriteKey(for: h) == nil ? LocalizedStringKey("加入我的最愛") : "從我的最愛移除") {
-                        model.toggleFavorite(h)
-                    }
-                }
-            } primaryAction: { ids in
-                // 按兩下開主機頁
-                if let h = ids.first.flatMap({ model.hosts[$0] }) { open(key(h)) }
-            }
+            let hosts = shown
+            DeviceList(model: model, hosts: hosts) { open(key($0)) }
 
             HStack {
                 if !commandFilter.isEmpty {
@@ -901,7 +871,7 @@ struct AllHostsView: View {
                 Text(model.status).foregroundStyle(.secondary)
                 Spacer()
                 Text("按兩下一列打開主機頁").foregroundStyle(.secondary)
-                Button("匯出 CSV") { model.exportCSV(shown) }.disabled(shown.isEmpty)
+                Button("匯出 CSV") { model.exportCSV(hosts) }.disabled(hosts.isEmpty)
             }
             .font(.callout)
             .padding(8)
@@ -916,9 +886,8 @@ struct FavoritesView: View {
     let open: (String) -> Void
 
     var body: some View {
-        let q = search.lowercased()
         let favs = model.favorites.sorted { $0.value.ipValue < $1.value.ipValue }.filter { _, h in
-            q.isEmpty || [h.name ?? "", h.ip, h.vendor ?? "", h.mac ?? ""].joined(separator: " ").lowercased().contains(q)
+            model.devices[h].matches(search, host: h)
         }
         if model.favorites.isEmpty {
             ContentUnavailableView("還沒有最愛", systemImage: "star",
@@ -962,7 +931,7 @@ struct FavoritesView: View {
                     .frame(minWidth: 72, alignment: .leading)
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
-                        Text(h.name ?? h.ip).font(.headline).lineLimit(1)
+                        Text(model.displayName(h)).font(.headline).lineLimit(1)
                         Spacer()
                         Text(badge).font(.caption.weight(.semibold))
                             .foregroundStyle(color)
