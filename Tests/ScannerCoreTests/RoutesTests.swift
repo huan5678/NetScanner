@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import ScannerCore
 
@@ -76,4 +77,37 @@ import Testing
     let out = try await Routes.execute([["/bin/echo", weird], ["/bin/echo", "ok"]], admin: false)
     #expect(out.split(separator: "\r").map(String.init) == [weird, "ok"] || out.split(separator: "\n").map(String.init) == [weird, "ok"])
     await #expect(throws: RouteError.self) { try await Routes.execute([["/usr/bin/false"], ["/bin/echo", "never"]], admin: false) }
+}
+
+@Test func profilePlanOnlyChangesWhatDiffers() throws {
+    let lan = NetworkService(name: "USB LAN", device: "en7", enabled: true)
+    let wifi = NetworkService(name: "Wi-Fi", device: "en0", enabled: true)
+    let route = StaticRoute(destination: "10.0.0.0", mask: "255.0.0.0", gateway: "10.10.1.1")
+    let office = RouteProfile(
+        name: "公司", order: ["Wi-Fi", "USB LAN", "Dock LAN"],
+        configs: ["USB LAN": ServiceConfig(manual: true, ip: "10.10.1.50", mask: "255.255.255.0", router: "10.10.1.1"),
+                  "Wi-Fi": ServiceConfig(manual: false)],
+        routes: ["USB LAN": [route], "Dock LAN": []])
+
+    // 目前：LAN 在前、DHCP、沒有路由；Wi-Fi 是 DHCP（位址不同也算一樣）
+    let now: [String: ServiceConfig] = ["USB LAN": ServiceConfig(manual: false, ip: "192.168.1.105"),
+                                        "Wi-Fi": ServiceConfig(manual: false, ip: "192.168.0.8")]
+    let p = try Routes.plan(office, services: [lan, wifi], configs: now, routes: [:])
+    #expect(p.skipped == ["Dock LAN"])
+    #expect(p.commands.map { $0[1] } == ["-setmanual", "-setadditionalroutes", "-ordernetworkservices"])
+    #expect(p.commands.last!.suffix(2) == ["Wi-Fi", "USB LAN"])
+
+    // 已經套用過：什麼都不用做
+    let applied = try Routes.plan(office, services: [wifi, lan], configs: ["USB LAN": office.configs["USB LAN"]!, "Wi-Fi": now["Wi-Fi"]!],
+                                  routes: ["USB LAN": [route]])
+    #expect(applied.commands.isEmpty)
+
+    // 設定檔裡的錯誤值在產生指令時就擋下
+    var bad = office
+    bad.configs["USB LAN"]!.mask = "255.0.255.0"
+    #expect(throws: RouteError.self) { try Routes.plan(bad, services: [lan, wifi], configs: now, routes: [:]) }
+
+    // 存取格式來回一致
+    let data = try JSONEncoder().encode([office])
+    #expect(try JSONDecoder().decode([RouteProfile].self, from: data) == [office])
 }

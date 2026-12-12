@@ -16,6 +16,64 @@ import SwiftUI
     var loading = false
     var pending: (title: String, commands: [[String]])?   // 等使用者確認的指令
     var error: String?
+    /// 設定檔區的提示（例如「已經是這組設定」）
+    var notice: String?
+
+    // MARK: 設定檔
+    var profiles: [RouteProfile] = {
+        guard let d = UserDefaults.standard.data(forKey: "routeProfiles") else { return [] }
+        return (try? JSONDecoder().decode([RouteProfile].self, from: d)) ?? []
+    }() {
+        didSet { UserDefaults.standard.set(try? JSONEncoder().encode(profiles), forKey: "routeProfiles") }
+    }
+    var profile: String?   // 選取的設定檔名稱
+
+    /// 讀這台每個服務目前的 IP 設定與靜態路由
+    private func current() async -> (configs: [String: ServiceConfig], routes: [String: [StaticRoute]]) {
+        var c: [String: ServiceConfig] = [:], r: [String: [StaticRoute]] = [:]
+        for s in services {
+            c[s.name] = await Routes.config(of: s.name)
+            r[s.name] = await Routes.staticRoutes(of: s.name)
+        }
+        return (c, r)
+    }
+
+    /// 把這台目前的設定存成設定檔；同名就覆蓋
+    func saveProfile(named raw: String) async {
+        let name = raw.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty else { return }
+        await reload()
+        let now = await current()
+        let p = RouteProfile(name: name, order: services.map(\.name), configs: now.configs, routes: now.routes)
+        if let i = profiles.firstIndex(where: { $0.name == name }) { profiles[i] = p } else { profiles.append(p) }
+        profile = name
+        notice = String(localized: "已把目前的設定存成「\(name)」")
+    }
+
+    func deleteProfile() {
+        profiles.removeAll { $0.name == profile }
+        profile = profiles.first?.name
+        notice = nil
+    }
+
+    /// 跟目前的設定比較，只列出要改的指令；IP 打錯會在這裡就擋下
+    func confirmProfile() async {
+        guard let p = profiles.first(where: { $0.name == profile }) else { return }
+        notice = nil
+        await reload()
+        let now = await current()
+        do {
+            let plan = try Routes.plan(p, services: services, configs: now.configs, routes: now.routes)
+            if plan.commands.isEmpty {
+                notice = String(localized: "這台 Mac 已經是「\(p.name)」的設定")
+                return
+            }
+            let skip = plan.skipped.isEmpty ? "" : String(localized: "（略過這台沒有的服務：\(plan.skipped.joined(separator: "、"))）")
+            pending = (String(localized: "套用設定檔「\(p.name)」") + skip, plan.commands)
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
 
     var orderChanged: Bool { services.map(\.name) != loadedOrder }
     var routes: [StaticRoute] { rows.map { StaticRoute(destination: $0.destination, mask: $0.mask, gateway: $0.gateway) } }
@@ -107,6 +165,7 @@ struct RoutesView: View {
                         Spacer(minLength: 0)
                     }
                 }
+                profileSection
                 orderSection
                 serviceSection
                 tableSection
@@ -130,6 +189,49 @@ struct RoutesView: View {
             Button("好") {}
         } message: {
             Text(model.error ?? "")
+        }
+    }
+
+    @State private var naming = false
+    @State private var newName = ""
+    @State private var confirmDelete = false
+
+    private var profileSection: some View {
+        Panel(title: "設定檔", footer: "把服務順序、各服務的 IP 設定和靜態路由存成一組，例如「公司」「家裡」，之後一鍵切換。套用前會列出要執行的指令。") {
+            if model.profiles.isEmpty {
+                Text("還沒有設定檔。先把下面的順序與服務設定調好，再按「存成設定檔…」。").foregroundStyle(.secondary)
+            } else {
+                HStack(spacing: 10) {
+                    Picker("設定檔", selection: $model.profile) {
+                        ForEach(model.profiles) { Text($0.name).tag(Optional($0.name)) }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                    Button("刪除") { confirmDelete = true }.disabled(model.profile == nil)
+                    Spacer()
+                    Button("存成設定檔…") { newName = model.profile ?? ""; naming = true }
+                    Button("套用設定檔…") { Task { await model.confirmProfile() } }
+                        .buttonStyle(AccentButtonStyle()).disabled(model.profile == nil)
+                }
+            }
+            if model.profiles.isEmpty {
+                HStack { Spacer(); Button("存成設定檔…") { newName = ""; naming = true } }
+            }
+            if let n = model.notice { Text(n).font(.callout).foregroundStyle(.secondary) }
+        }
+        .onAppear { if model.profile == nil { model.profile = model.profiles.first?.name } }
+        .alert("存成設定檔", isPresented: $naming) {
+            TextField("名稱", text: $newName, prompt: Text("例如 公司"))
+            Button("取消", role: .cancel) {}
+            Button("儲存") { Task { await model.saveProfile(named: newName) } }
+                .disabled(newName.trimmingCharacters(in: .whitespaces).isEmpty)
+        } message: {
+            Text("會存下這台 Mac 目前已生效的設定（還沒套用的修改不會存）。同名會覆蓋。")
+        }
+        .confirmationDialog("刪除設定檔「\(model.profile ?? "")」？", isPresented: $confirmDelete) {
+            Button("刪除", role: .destructive) { model.deleteProfile() }
+        } message: {
+            Text("只會刪除這組設定檔，不會改動目前的網路設定。")
         }
     }
 

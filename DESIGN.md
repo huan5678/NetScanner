@@ -55,6 +55,7 @@
 | `open .10`／`open 192.168.1.10` | 打開主機頁 |
 | `snmp .30`、`modbus .21`、`port .10` | 打開主機頁並執行該工具 |
 | `stop` | 停止掃描 |
+| `wake .20`／`wake AA:BB:CC:DD:EE:FF` | 送 Wake-on-LAN 喚醒封包 |
 | 直接打 IP 或網段 | 等同 `scan` |
 | 其他文字 | 過濾列表 |
 

@@ -15,7 +15,7 @@ import SwiftUI
         let setup: @MainActor () async -> Void
     }
 
-    static func runIfRequested(model: AppModel, selection: Binding<SidebarItem?>, showInspector: Binding<Bool>,
+    static func runIfRequested(model: AppModel, routes: RoutesModel, selection: Binding<SidebarItem?>, showInspector: Binding<Bool>,
                                connecting: Binding<Bool>) async {
         let env = ProcessInfo.processInfo.environment
         guard let dir = env["NETSCAN_QA_DIR"] else { return }
@@ -31,7 +31,7 @@ import SwiftUI
         }
 
         var manifest: [[String: String]] = []
-        for sc in scenarios(model: model, selection: selection, showInspector: showInspector, connecting: connecting) {
+        for sc in scenarios(model: model, routes: routes, selection: selection, showInspector: showInspector, connecting: connecting) {
             if let only, !only.contains(sc.id) { continue }
             await sc.setup()
             try? await Task.sleep(for: .milliseconds(900))   // 等畫面與動畫穩定
@@ -52,7 +52,7 @@ import SwiftUI
 
     // MARK: 情景
 
-    private static func scenarios(model: AppModel, selection: Binding<SidebarItem?>,
+    private static func scenarios(model: AppModel, routes: RoutesModel, selection: Binding<SidebarItem?>,
                                   showInspector: Binding<Bool>, connecting: Binding<Bool>) -> [Scenario] {
         func waitScan() async { while model.scanTask != nil { try? await Task.sleep(for: .milliseconds(100)) } }
         var key: String { model.sortedHosts.first.map(\.favoriteKey) ?? "ip:127.0.0.1" }
@@ -256,6 +256,32 @@ import SwiftUI
                 Updater.shared.showing = false   // 前面「有新版本」情景開的對話框
                 selection.wrappedValue = .routes
                 try? await Task.sleep(for: .milliseconds(2000))   // 等 networksetup、netstat
+            },
+            Scenario(id: "16b-route-profiles", title: "本機路由：設定檔",
+                     expect: "最上方多一個「設定檔」區塊：選單選著「公司」，旁邊有「刪除」和橙色「套用設定檔…」，右下有「存成設定檔…」。") {
+                let lan = routes.services.first { $0.device != nil && $0.name != "Wi-Fi" }?.name ?? "Ethernet"
+                routes.profiles = [RouteProfile(
+                    name: "公司", order: ["Wi-Fi", lan, "Dock LAN"],
+                    configs: [lan: ServiceConfig(manual: true, ip: "10.10.1.50", mask: "255.255.255.0", router: "10.10.1.1")],
+                    routes: [lan: [StaticRoute(destination: "10.0.0.0", mask: "255.0.0.0", gateway: "10.10.1.1")]])]
+                routes.profile = "公司"
+            },
+            Scenario(id: "16c-route-profile-confirm", title: "套用設定檔前的確認",
+                     expect: "對話框標題「套用設定檔「公司」（略過這台沒有的服務：Dock LAN）」，內容列出只有差異的 networksetup 指令（-setmanual、-setadditionalroutes、-ordernetworkservices）。不要按「輸入密碼並套用」。") {
+                await routes.confirmProfile()
+                try? await Task.sleep(for: .milliseconds(500))
+            },
+            Scenario(id: "18-wake", title: "喚醒主機（Wake-on-LAN）",
+                     expect: "主機頁標題右邊有「喚醒」按鈕（有 MAC 的主機才有）；標題下方一行灰字「已送出喚醒封包，等待 192.168.1.20 回應…」。") {
+                routes.pending = nil
+                routes.profiles = []
+                let ip = IPv4.parse("192.168.1.20")!
+                var nas = ScanHost(ipValue: ip)
+                nas.name = "NAS"
+                nas.mac = "AA:BB:CC:DD:EE:20"
+                model.hosts[ip] = nas
+                model.wakeNote = AppModel.WakeNote(mac: "AA:BB:CC:DD:EE:20", text: String(localized: "已送出喚醒封包，等待 \(IPv4.string(ip)) 回應…"), failed: false)
+                selection.wrappedValue = .host("AA:BB:CC:DD:EE:20")
             },
         ]
     }
