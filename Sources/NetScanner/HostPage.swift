@@ -417,7 +417,7 @@ struct HostPageView: View {
                     await s.snmp.load(account: key)
                 }
                 .sheet(isPresented: Binding(get: { s.editingSNMP }, set: { s.editingSNMP = $0 })) {
-                    SNMPSettingsSheet(step: s.snmp, hostName: h.name ?? h.ip) { s.snmp.forget(account: key) }
+                    SNMPSettingsSheet(step: s.snmp, hostName: model.displayName(h)) { s.snmp.forget(account: key) }
                 }
                 .alert("確定要寫入嗎？",
                        isPresented: Binding(get: { s.modbus.pendingWrite != nil }, set: { if !$0 { s.modbus.pendingWrite = nil } }),
@@ -442,17 +442,28 @@ struct HostPageView: View {
     private func page(_ h: ScanHost, _ s: HostSession) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             let tail = "." + (h.ip.split(separator: ".").last.map(String.init) ?? "")
-            PageHeading(command: "open", title: h.name.map { "\(tail)  \($0)" } ?? h.ip,
-                        detail: [h.ip, h.mac, h.vendor].compactMap { $0 }.joined(separator: " · ")) {
+            let details = model.devices[h]
+            let editing = model.deviceDraft?.matches(h) == true
+            PageHeading(command: "open", title: details.name(for: h).map { "\(tail)  \($0)" } ?? h.ip,
+                        detail: [h.ip, details.alias.isEmpty ? nil : h.name, h.mac, h.vendor].compactMap { $0 }.joined(separator: " · ")) {
+                Button {
+                    if editing { model.deviceDraft = nil } else { model.editDevice(h) }
+                } label: {
+                    Label(editing ? LocalizedStringKey("取消") : "編輯設備資料", systemImage: editing ? "chevron.down" : "pencil")
+                        .labelStyle(.iconOnly)
+                }
+                .help(editing ? LocalizedStringKey("取消") : "編輯設備資料")
                 let starred = model.favoriteKey(for: h) != nil
                 Button { model.toggleFavorite(h) } label: {
                     Label(starred ? LocalizedStringKey("我的最愛") : "加入最愛", systemImage: starred ? "star.fill" : "star")
                         .contentTransition(.symbolEffect(.replace))
                 }
+                .labelStyle(.iconOnly)
                 .animation(.easeOut(duration: 0.2), value: starred)
                 .help(starred ? LocalizedStringKey("從我的最愛移除") : "加入我的最愛")
                 if let mac = h.mac {
                     Button { model.wake(mac: mac, ip: h.ipValue) } label: { Label("喚醒", systemImage: "power") }
+                        .labelStyle(.iconOnly)
                         .help("送出 Wake-on-LAN 封包；在「所有主機」的指令列可以打 wake \(tail)")
                 }
             }
@@ -460,7 +471,25 @@ struct HostPageView: View {
                 Text(n.text).font(.callout).foregroundStyle(n.failed ? Theme.accent : .secondary)
             }
 
-            // 三個工具用分段切換；執行按鈕只有這一顆，跑的就是目前這個工具
+            let summary = ([details.location, details.assetID] + details.tags.map { "#\($0)" } + [details.notes])
+                .filter { !$0.isEmpty }.joined(separator: " · ")
+            if !editing, !summary.isEmpty || details.webURL != nil {
+                HStack {
+                    if !summary.isEmpty {
+                        Text(verbatim: summary).lineLimit(1).help(summary).textSelection(.enabled)
+                    }
+                    Spacer(minLength: 0)
+                    if let url = details.webURL {
+                        Link(destination: url) {
+                            Label("管理網址", systemImage: "arrow.up.right.square")
+                        }
+                        .fixedSize().help(url.absoluteString)
+                    }
+                }
+                .font(.callout).foregroundStyle(.secondary)
+            }
+
+            // 工具各自保留狀態，編輯設備時仍可停止監測。
             HStack(spacing: 12) {
                 Picker("工具", selection: Binding(get: { s.step }, set: { s.step = $0 })) {
                     ForEach(HostSession.Step.allCases, id: \.self) { Text($0.title).tag($0) }
@@ -468,12 +497,13 @@ struct HostPageView: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .fixedSize()
+                .disabled(editing)
                 .help("⌘1 Port · ⌘2 SNMP · ⌘3 Modbus · ⌘4 Trace · ⌘5 Traffic")
                 Spacer(minLength: 8)
                 if s.busy {
                     Button(s.modbus.isPolling ? LocalizedStringKey("停止輪詢") : s.trace.isTracing ? "停止追蹤" : s.traffic.isMonitoring ? "停止監看" : "停止", systemImage: "stop.fill", action: s.stop)
                         .fixedSize()
-                } else {
+                } else if !editing {
                     Button { model.run(key: key) } label: {
                         Label(s.step == .modbus && s.modbus.polling ? LocalizedStringKey("開始輪詢") : s.step.runTitle, systemImage: "play.fill")
                     }
@@ -498,31 +528,39 @@ struct HostPageView: View {
             }
 
             Group {
-                switch s.step {
-                case .ports:
-                    Table(h.ports) {
-                        TableColumn("Port") { p in
-                            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                                Text(verbatim: "\(p.port)").font(Theme.mono(15, .bold))
-                                Text(verbatim: p.transport.rawValue).font(Theme.mono(11)).foregroundStyle(.secondary)
-                            }
-                        }
-                        .width(min: 80, ideal: 96)
-                        TableColumn("服務") { p in Text(p.service) }.width(min: 80, ideal: 120)
-                        TableColumn("Banner") { p in Text(p.banner ?? "—").font(Theme.mono(12)).foregroundStyle(.secondary).textSelection(.enabled) }
-                    }
-                    .alternatingRowBackgrounds(.disabled)
-                    .stepFrame()
-                case .snmp: SNMPResults(step: s.snmp, search: search, ip: h.ip)
-                case .modbus:
-                    if let trend = s.modbus.trend { ModbusTrendView(step: s.modbus, trend: trend) } else { ModbusResults(step: s.modbus, search: search) }
-                case .trace: TraceResults(step: s.trace)
-                case .traffic: TrafficResults(step: s.traffic)
+                if let draft = model.deviceDraft, editing {
+                    ScrollView { DeviceEditor(model: model, draft: draft, compact: true) }
+                } else {
+                    results(h, s)
                 }
             }
             .frame(maxHeight: .infinity, alignment: .top)
         }
         .padding(24)
+    }
+
+    @ViewBuilder private func results(_ h: ScanHost, _ s: HostSession) -> some View {
+        switch s.step {
+        case .ports:
+            Table(h.ports) {
+                TableColumn("Port") { p in
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        Text(verbatim: "\(p.port)").font(Theme.mono(15, .bold))
+                        Text(verbatim: p.transport.rawValue).font(Theme.mono(11)).foregroundStyle(.secondary)
+                    }
+                }
+                .width(min: 80, ideal: 96)
+                TableColumn("服務") { p in Text(p.service) }.width(min: 80, ideal: 120)
+                TableColumn("Banner") { p in Text(p.banner ?? "—").font(Theme.mono(12)).foregroundStyle(.secondary).textSelection(.enabled) }
+            }
+            .alternatingRowBackgrounds(.disabled)
+            .stepFrame()
+        case .snmp: SNMPResults(step: s.snmp, search: search, ip: h.ip)
+        case .modbus:
+            if let trend = s.modbus.trend { ModbusTrendView(step: s.modbus, trend: trend) } else { ModbusResults(step: s.modbus, search: search) }
+        case .trace: TraceResults(step: s.trace)
+        case .traffic: TrafficResults(step: s.traffic)
+        }
     }
 
     private func state(_ s: HostSession) -> StepState {

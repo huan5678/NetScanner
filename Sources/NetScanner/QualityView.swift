@@ -87,7 +87,8 @@ struct QualityView: View {
     @State private var hover: Date?
 
     private func name(_ ip: UInt32) -> String {
-        app.hosts[ip]?.name ?? app.favorites.values.first { $0.ipValue == ip }?.name ?? IPv4.string(ip)
+        let host = app.hosts[ip] ?? app.favorites.values.first { $0.ipValue == ip }
+        return host.map { app.displayName($0) } ?? IPv4.string(ip)
     }
     private func tail(_ ip: UInt32) -> String { "." + String(ip & 255) }
     private func ms(_ v: Double?) -> String {

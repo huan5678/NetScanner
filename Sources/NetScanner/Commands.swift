@@ -5,6 +5,7 @@ struct ScanCommands {
     var page: SidebarItem
     var scanning: Bool
     var hostBusy: Bool
+    var editingDevice: Bool
     var hasHosts: Bool
     var hasFavorites: Bool
     var isFavorite: Bool
@@ -20,6 +21,7 @@ struct ScanCommands {
     let connect: () -> Void
 
     var onHost: Bool { if case .host = page { true } else { false } }
+    var toolsEnabled: Bool { onHost && !editingDevice }
 }
 
 struct ScanCommandsKey: FocusedValueKey { typealias Value = ScanCommands }
@@ -59,25 +61,25 @@ struct AppCommands: Commands {
 
             Button("執行目前的工具") { c?.run() }
                 .keyboardShortcut(.return)
-                .disabled(c?.onHost != true || c?.hostBusy == true)
+                .disabled(c?.toolsEnabled != true || c?.hostBusy == true)
 
             Divider()
 
             Button("Port 掃描") { c?.selectStep(.ports) }
                 .keyboardShortcut("1")
-                .disabled(c?.onHost != true)
+                .disabled(c?.toolsEnabled != true)
             Button("SNMP Walk") { c?.selectStep(.snmp) }
                 .keyboardShortcut("2")
-                .disabled(c?.onHost != true)
+                .disabled(c?.toolsEnabled != true)
             Button("Modbus") { c?.selectStep(.modbus) }
                 .keyboardShortcut("3")
-                .disabled(c?.onHost != true)
+                .disabled(c?.toolsEnabled != true)
             Button("Traceroute") { c?.selectStep(.trace) }
                 .keyboardShortcut("4")
-                .disabled(c?.onHost != true)
+                .disabled(c?.toolsEnabled != true)
             Button("介面流量") { c?.selectStep(.traffic) }
                 .keyboardShortcut("5")
-                .disabled(c?.onHost != true)
+                .disabled(c?.toolsEnabled != true)
 
             Divider()
 

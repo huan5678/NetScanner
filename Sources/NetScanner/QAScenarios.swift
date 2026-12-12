@@ -73,6 +73,52 @@ import SwiftUI
         return out
     }
 
+    /// v0.12 的情景可單獨執行，不掃描網路、不開啟管理網址。
+    private static func deviceDemo(_ model: AppModel, selection: Binding<SidebarItem?>,
+                                   size: NSSize, editing: Bool, hostPage: Bool = false) {
+        mainWindow()?.setContentSize(size)
+        let demo = [
+            (1, "gateway.test", "廠區閘道器", "機房 A"),
+            (2, "core.test", "核心交換器", "機房 A"),
+            (8, "storage.test", "備份伺服器", "機房 B"),
+            (12, "ap.test", "倉庫基地台", "倉庫 1F"),
+            (21, "plc-line01.test", "一號產線 PLC", "A 棟 2F 控制箱"),
+            (22, "panel.test", "操作面板", "A 棟 2F"),
+            (23, "meter.test", "三相電表", "A 棟 2F"),
+            (30, "env.test", "", ""),
+        ]
+        model.range = "192.168.1.0/24"
+        model.hasScanned = true
+        model.newKeys = []
+        model.deviceDraft = nil
+        model.hosts = [:]
+        model.favorites = [:]
+        for (n, name, alias, location) in demo {
+            var h = ScanHost(ipValue: IPv4.parse("192.168.1.\(n)")!)
+            h.name = name
+            h.mac = String(format: "02:44:6A:7B:01:%02d", n)
+            h.vendor = n == 21 ? "Mitsubishi" : "Example"
+            h.ports = [OpenPort(port: 443, service: "HTTPS", banner: nil)]
+            if [21, 23, 30].contains(n) { h.ports.append(OpenPort(port: 502, service: "Modbus", banner: nil)) }
+            if [1, 2, 12].contains(n) { h.ports.append(OpenPort(port: 161, transport: .udp, service: "SNMP", banner: nil)) }
+            model.hosts[h.id] = h
+            if [1, 2, 21].contains(n) { model.toggleFavorite(h) }
+            var details = DeviceDetails()
+            details.alias = alias
+            details.location = location
+            if n == 21 {
+                details.assetID = "PLC-A-001"
+                details.tags = ["產線一", "重要設備"]
+                details.managementURL = "https://plc-line01.test"
+                details.notes = "12/10 已更換網路模組。\n維護前請先通知產線負責人。"
+            }
+            try! model.devices.save(details, for: h)
+        }
+        let plc = model.hosts[IPv4.parse("192.168.1.21")!]!
+        selection.wrappedValue = hostPage ? .host(plc.favoriteKey) : .all
+        if editing { model.editDevice(plc) }
+    }
+
     // MARK: 情景
 
     private static func scenarios(model: AppModel, routes: RoutesModel, quality: QualityModel, selection: Binding<SidebarItem?>,
@@ -518,6 +564,28 @@ import SwiftUI
             Scenario(id: "19c-quality-narrow", title: "連線品質：視窗縮到最小",
                      expect: "視窗 1000×600：表格八個欄位（位址到狀態）都看得到，沒有被切掉的欄。") {
                 if let w = mainWindow() { w.setContentSize(NSSize(width: 1000, height: 600)) }
+            },
+            Scenario(id: "24a-device-list", title: "設備管理：清單",
+                     expect: "名稱下方顯示位置，原始名稱保留，星號、IP、MAC、編輯鉛筆均可見。") {
+                deviceDemo(model, selection: selection, size: NSSize(width: 1260, height: 800), editing: false)
+            },
+            Scenario(id: "24b-device-editor", title: "設備管理：列內編輯",
+                     expect: "編輯區緊接在 .21 下方，六個欄位、原始名稱與取消、儲存可見。") {
+                deviceDemo(model, selection: selection, size: NSSize(width: 1260, height: 800), editing: true)
+            },
+            Scenario(id: "24c-device-narrow", title: "設備管理：最小視窗",
+                     expect: "1000×600 可捲動至編輯區並看見儲存。欄位對齊且沒有橫向裁切。") {
+                deviceDemo(model, selection: selection, size: NSSize(width: 1000, height: 600), editing: true)
+            },
+            Scenario(id: "24d-device-host", title: "設備管理：主機頁",
+                     expect: "主機頁有別名、原始名稱、註記、管理網址和編輯入口。") {
+                showInspector.wrappedValue = true
+                deviceDemo(model, selection: selection, size: NSSize(width: 1260, height: 800), editing: false, hostPage: true)
+            },
+            Scenario(id: "24e-device-host-editor", title: "設備管理：主機頁編輯",
+                     expect: "主機頁在工具列下方使用同一份設備編輯表單，可捲動。") {
+                showInspector.wrappedValue = true
+                deviceDemo(model, selection: selection, size: NSSize(width: 1100, height: 720), editing: true, hostPage: true)
             },
         ]
     }
