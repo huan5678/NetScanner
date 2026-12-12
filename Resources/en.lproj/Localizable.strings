@@ -397,3 +397,24 @@
 "台沒回應" = "no response";
 "執行目前這個工具（⌘↩）；在「所有主機」的指令列可以打 %@ %@" = "Run the current tool (⌘↩). In All Hosts you can also type %@ %@";
 "SNMP 連線設定" = "SNMP Connection";
+
+/* Updates */
+"讀不到 GitHub 上的版本資訊，請稍後再試" = "Couldn't read release info from GitHub. Try again later.";
+"這個版本沒有 %@，請到下載頁手動下載" = "This release has no %@. Please download it from the release page.";
+"下載的 App 簽章跟目前的不同，已停止更新：%@" = "The downloaded app isn't signed like this one, so the update was stopped: %@";
+"下載到的是 v%@，不比目前新，已停止更新" = "The download is v%@, which isn't newer, so the update was stopped.";
+"目前的 App 是臨時簽章，無法確認新版本的來源，已開啟下載頁請手動更新" = "This copy is ad-hoc signed, so the new version's source can't be verified. The download page is open; please update manually.";
+"下載 %@…" = "Downloading %@…";
+"解壓縮與檢查簽章…" = "Unpacking and checking the signature…";
+"沒有權限替換 %@；已在 Finder 顯示新版本，請手動拖到「應用程式」" = "No permission to replace %@. The new version is shown in Finder; drag it to Applications yourself.";
+"目前版本 v%@" = "Current version v%@";
+"查看說明" = "Release Notes";
+"關閉" = "Close";
+"稍後" = "Later";
+"更新並重新開啟" = "Update and Relaunch";
+"開啟下載頁" = "Open Download Page";
+"檢查中…" = "Checking…";
+"已經是最新版本。" = "You're up to date.";
+"這個版本沒有說明。" = "No release notes.";
+"檢查更新…" = "Check for Updates…";
+"自動檢查更新（每天最多一次）" = "Check for updates automatically (at most once a day)";

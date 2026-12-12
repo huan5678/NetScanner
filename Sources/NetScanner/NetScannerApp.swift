@@ -8,7 +8,12 @@ struct NetScannerApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
     var body: some Scene {
         WindowGroup("NetScanner") { ContentView() }
-            .commands { AppCommands() }
+            .commands {
+                AppCommands()
+                CommandGroup(after: .appInfo) {
+                    Button("檢查更新…") { Task { await Updater.shared.check(userInitiated: true) } }
+                }
+            }
         Settings { SettingsView() }
     }
 }
@@ -247,6 +252,7 @@ struct ContentView: View {
     @State private var columns = NavigationSplitViewVisibility.all
     @State private var localRefresh = 0
     @State private var local = LocalModel()
+    @State private var updater = Updater.shared
     @State private var routes = RoutesModel()
     @FocusState private var focus: InputField?
 
@@ -273,6 +279,10 @@ struct ContentView: View {
         .sheet(isPresented: $connecting) {
             ConnectHostSheet(model: model) { key in selection = .host(key) }
         }
+        .sheet(isPresented: $updater.showing) { UpdateSheet(updater: updater) }
+        #if !QA
+        .task { updater.checkOnLaunch() }   // QA 截圖時不要跳出更新對話框
+        #endif
         #if QA
         .onChange(of: columns) { QARunner.sidebarChanges += 1 }
         .task { await QARunner.runIfRequested(model: model, selection: $selection, showInspector: $showInspector, connecting: $connecting) }
