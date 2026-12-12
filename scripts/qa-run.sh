@@ -53,7 +53,7 @@ run zh-Hant "" "${QA_ONLY:-}"
 # 英文介面另外跑：QA_EN=1 scripts/qa-run.sh
 if [ -n "${QA_EN:-}" ]; then
   defaults delete local.netscanner.qa >/dev/null 2>&1 || true
-  run en "en-" "03b-cidr-host-bits,04-scanning,05-results,06-host-ports,10-snmp-sheet-v3,11-modbus,13b-snmp-large,13c-mib,15-local"
+  run en "en-" "03b-cidr-host-bits,04-scanning,05-results,06-host-ports,10-snmp-sheet-v3,11-modbus,13b-snmp-large,13c-mib,13d-connect-sheet,13e-manual-host,14-favorites,15-local,16-routes"
 fi
 
 # 審查頁用的縮小版（寬 1600 的 JPEG）與 manifest

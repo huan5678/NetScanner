@@ -173,8 +173,8 @@
 "過濾這台的結果" = "Filter this host's results";
 "所有主機" = "All Hosts";
 "尚未掃描" = "Not scanned yet";
-"%lld 台 · %lld 個開放 port" = "%lld hosts · %lld open ports";
-"%lld 台 · 依 MAC 記住" = "%lld hosts · remembered by MAC";
+"%lld 台 · %lld 個開放 port" = "Hosts: %lld · open ports: %lld";
+"%lld 台 · 依 MAC 記住" = "Hosts: %lld · remembered by MAC";
 "網段" = "Range";
 "總覽" = "Overview";
 "主機 · %lld" = "Hosts · %lld";
@@ -184,7 +184,7 @@
 "全部 %lld" = "All %lld";
 "有 SNMP %lld" = "SNMP %lld";
 "有 Modbus %lld" = "Modbus %lld";
-"服務" = "Services";
+"服務" = "Service";
 "開啟主機頁" = "Open Host Page";
 "按兩下一列打開主機頁" = "Double-click a row to open its host page";
 "還沒有最愛" = "No favorites yet";
@@ -230,7 +230,7 @@
 "加密演算法" = "Privacy Algorithm";
 "進階" = "Advanced";
 "存進鑰匙圈（下次開這台自動帶入）" = "Save in Keychain (fill in automatically next time)";
-"沿用「所有主機」的 Port 設定" = "Same as All Hosts' Port setting";
+"沿用「所有主機」的 Port 設定" = "All Hosts ports";
 "只改這台時才填；留白就用「所有主機」頁上方的 Port 設定。" = "Fill in only to override this host; blank uses the Port setting at the top of All Hosts.";
 "上方已經帶入你目前的網段。按「掃描」或 ⌘R，找到的主機會出現在左邊；點一台就能往下做 SNMP、Modbus。" = "Your current subnet is already filled in above. Click Scan or press ⌘R; hosts found appear on the left. Click one to continue with SNMP and Modbus.";
 
@@ -365,8 +365,8 @@
 "↩ 執行　⌘R 重新掃描" = "↩ Run　⌘R Rescan";
 "stop 停止掃描" = "stop to stop scanning";
 "scan 網段 · ports 22,80 · open .10 · snmp .30 · modbus .21 · stop；其他文字會過濾列表" = "scan range · ports 22,80 · open .10 · snmp .30 · modbus .21 · stop; any other text filters the list";
-"共 %lld 個位址、常用 %lld 個 port" = "%lld addresses, %lld common ports";
-"共 %lld 個位址、%lld 個 port（%@）" = "%lld addresses, %lld ports (%@)";
+"共 %lld 個位址、常用 %lld 個 port" = "Addresses: %lld · common ports: %lld";
+"共 %lld 個位址、%lld 個 port（%@）" = "Addresses: %lld · ports: %lld (%@)";
 "範圍很大，掃描可能要好幾分鐘" = "Large range; scanning may take several minutes";
 "台已找到" = "found";
 "台在線" = "online";
@@ -397,3 +397,24 @@
 "台沒回應" = "no response";
 "執行目前這個工具（⌘↩）；在「所有主機」的指令列可以打 %@ %@" = "Run the current tool (⌘↩). In All Hosts you can also type %@ %@";
 "SNMP 連線設定" = "SNMP Connection";
+
+/* Updates */
+"讀不到 GitHub 上的版本資訊，請稍後再試" = "Couldn't read release info from GitHub. Try again later.";
+"這個版本沒有 %@，請到下載頁手動下載" = "This release has no %@. Please download it from the release page.";
+"下載的 App 簽章跟目前的不同，已停止更新：%@" = "The downloaded app isn't signed like this one, so the update was stopped: %@";
+"下載到的是 v%@，不比目前新，已停止更新" = "The download is v%@, which isn't newer, so the update was stopped.";
+"目前的 App 是臨時簽章，無法確認新版本的來源，已開啟下載頁請手動更新" = "This copy is ad-hoc signed, so the new version's source can't be verified. The download page is open; please update manually.";
+"下載 %@…" = "Downloading %@…";
+"解壓縮與檢查簽章…" = "Unpacking and checking the signature…";
+"沒有權限替換 %@；已在 Finder 顯示新版本，請手動拖到「應用程式」" = "No permission to replace %@. The new version is shown in Finder; drag it to Applications yourself.";
+"目前版本 v%@" = "Current version v%@";
+"查看說明" = "Release Notes";
+"關閉" = "Close";
+"稍後" = "Later";
+"更新並重新開啟" = "Update and Relaunch";
+"開啟下載頁" = "Open Download Page";
+"檢查中…" = "Checking…";
+"已經是最新版本。" = "You're up to date.";
+"這個版本沒有說明。" = "No release notes.";
+"檢查更新…" = "Check for Updates…";
+"自動檢查更新（每天最多一次）" = "Check for updates automatically (at most once a day)";

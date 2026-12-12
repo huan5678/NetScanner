@@ -234,8 +234,22 @@ import SwiftUI
                 setSidebarWidth(250)
                 try? await Task.sleep(for: .milliseconds(400))
             },
+            Scenario(id: "17-update", title: "有新版本",
+                     expect: "對話框標題列是「update v9.9」與目前版本；中間是版本說明；右下是「稍後」與橙色「更新並重新開啟」，左下是「查看說明」。") {
+                selection.wrappedValue = .all
+                Updater.shared.state = .available(Release(version: "9.9", notes: "## 新功能\n- 範例說明文字，用來檢查排版。",
+                                                          page: URL(string: "https://github.com/huan5678/NetScanner/releases")!, assets: [:]))
+                Updater.shared.showing = true
+                try? await Task.sleep(for: .milliseconds(600))
+            },
+            Scenario(id: "17b-up-to-date", title: "已是最新版本",
+                     expect: "對話框顯示「已經是最新版本。」，只有「稍後」按鈕。") {
+                Updater.shared.state = .upToDate
+                try? await Task.sleep(for: .milliseconds(400))
+            },
             Scenario(id: "16-routes", title: "本機路由",
                      expect: "列出服務順序（含裝置名稱與上下移動鈕）、選中服務的 IPv4 設定與靜態路由、目前的路由表（不含 ARP 快取）；沒有設定欄。") {
+                Updater.shared.showing = false   // 前面「有新版本」情景開的對話框
                 selection.wrappedValue = .routes
                 try? await Task.sleep(for: .milliseconds(2000))   // 等 networksetup、netstat
             },

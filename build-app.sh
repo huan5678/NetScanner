@@ -43,7 +43,8 @@ if [ -f Resources/oui.txt ]; then cp Resources/oui.txt "$APP/Contents/Resources/
 IDENTITY="${SIGN_IDENTITY:-}"
 if [ -z "$IDENTITY" ]; then
   for prefix in "Developer ID Application" "Apple Development" "NetScanner Local Signing"; do
-    IDENTITY=$(security find-identity -v -p codesigning | awk -F'"' -v p="$prefix" 'index($2, p) == 1 { print $2; exit }')
+    # 用指紋而不是名稱：鑰匙圈裡有同名的舊憑證時，codesign 用名稱會分不清（ambiguous）
+    IDENTITY=$(security find-identity -v -p codesigning | awk -F'"' -v p="$prefix" 'index($2, p) == 1 { split($1, a, " "); print a[2]; exit }')
     [ -n "$IDENTITY" ] && break
   done
 fi
