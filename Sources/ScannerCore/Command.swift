@@ -2,7 +2,7 @@ import Foundation
 
 /// 「所有主機」頁指令列的一行輸入
 public enum Command: Equatable, Sendable {
-    public enum Tool: String, Sendable { case ports, snmp, modbus, trace }
+    public enum Tool: String, Sendable { case ports, snmp, modbus, trace, traffic }
 
     case scan(String?)                 // nil = 用目前的網段
     case ports(String)                 // 空字串 = 恢復常用 port
@@ -43,13 +43,14 @@ public enum Command: Equatable, Sendable {
             guard !rest.isEmpty else { throw ParseError.missingTarget(verb) }
             if let mac = NetScan.normalizeMAC(rest.replacingOccurrences(of: "-", with: ":")) { return .wake(mac) }
             return .wake(try resolve(rest, base: base))
-        case "open", "port", "snmp", "modbus", "trace":
+        case "open", "port", "snmp", "modbus", "trace", "traffic":
             guard !rest.isEmpty else { throw ParseError.missingTarget(verb) }
             let tool: Tool? = switch verb {
             case "port": .ports
             case "snmp": .snmp
             case "modbus": .modbus
             case "trace": .trace
+            case "traffic": .traffic
             default: nil
             }
             return .open(ip: try resolve(rest, base: base), tool: tool)

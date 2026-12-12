@@ -75,6 +75,9 @@ struct AppCommands: Commands {
             Button("Traceroute") { c?.selectStep(.trace) }
                 .keyboardShortcut("4")
                 .disabled(c?.onHost != true)
+            Button("介面流量") { c?.selectStep(.traffic) }
+                .keyboardShortcut("5")
+                .disabled(c?.onHost != true)
 
             Divider()
 

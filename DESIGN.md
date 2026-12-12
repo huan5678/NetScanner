@@ -53,7 +53,7 @@
 | `scan [網段]` | 掃描；省略網段就用上次的 |
 | `ports 22,80-90` | 設定要掃的 port，留空恢復常用 port |
 | `open .10`／`open 192.168.1.10` | 打開主機頁 |
-| `snmp .30`、`modbus .21`、`port .10`、`trace .40` | 打開主機頁並執行該工具 |
+| `snmp .30`、`modbus .21`、`port .10`、`trace .40`、`traffic .2` | 打開主機頁並執行該工具 |
 | `stop` | 停止掃描 |
 | `ping .40` | 加進連線品質監測並打開那一頁 |
 | `wake .20`／`wake AA:BB:CC:DD:EE:FF` | 送 Wake-on-LAN 喚醒封包 |
