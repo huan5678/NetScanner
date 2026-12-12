@@ -39,6 +39,12 @@ SNMPD_PID=$!
 trap 'kill $SNMPD_PID 2>/dev/null; rm -rf "$SNMP_DIR"' EXIT
 export NETSCAN_QA_SNMP_PORT=16161
 
+# 本機測試用 Modbus 伺服器（數值會變），給「Modbus 輪詢」情景用
+python3 -I "$(dirname "$0")/qa-modbus.py" 15020 &
+MODBUS_PID=$!
+trap 'kill $SNMPD_PID $MODBUS_PID 2>/dev/null; rm -rf "$SNMP_DIR"' EXIT
+export NETSCAN_QA_MODBUS_PORT=15020
+
 run() {   # run <語言> <檔名前綴> [只跑這些情景]
   pkill -f "NetScanner QA.app/Contents/MacOS/NetScanner" 2>/dev/null || true
   NETSCAN_QA_DIR="$OUT" NETSCAN_QA_PREFIX="$2" NETSCAN_QA_ONLY="${3:-}" \
@@ -53,7 +59,7 @@ run zh-Hant "" "${QA_ONLY:-}"
 # 英文介面另外跑：QA_EN=1 scripts/qa-run.sh
 if [ -n "${QA_EN:-}" ]; then
   defaults delete local.netscanner.qa >/dev/null 2>&1 || true
-  run en "en-" "03b-cidr-host-bits,04-scanning,05-results,05b-new-devices,06-host-ports,10-snmp-sheet-v3,11-modbus,13b-snmp-large,13c-mib,13d-connect-sheet,13e-manual-host,14-favorites,15-local,16-routes,16b-route-profiles,16c-route-profile-confirm,18-wake,19a-quality-empty,19b-quality,19c-quality-narrow"
+  run en "en-" "03b-cidr-host-bits,04-scanning,05-results,05b-new-devices,06-host-ports,10-snmp-sheet-v3,11-modbus,13b-snmp-large,13c-mib,13d-connect-sheet,13e-manual-host,14-favorites,15-local,16-routes,16b-route-profiles,16c-route-profile-confirm,18-wake,19a-quality-empty,19b-quality,19c-quality-narrow,20a-modbus-poll,20b-modbus-trend"
 fi
 
 # 審查頁用的縮小版（寬 1600 的 JPEG）與 manifest

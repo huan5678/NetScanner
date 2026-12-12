@@ -179,3 +179,24 @@ func liveModbus() throws {
     }
     #expect(c.probeUnit(1) != .absent || c.probeUnit(255) != .absent)
 }
+
+@Test func modbusTrendRecordsSeriesStatsAndCSV() {
+    let fmt = ModbusFormat.hex
+    var tr = ModbusTrend(addresses: [100, 101])
+    let t0 = Date(timeIntervalSince1970: 1_000)
+    tr.record(t0, regs: [10, 1], rows: fmt.rows([10, 1], start: 100, wordSwap: false))
+    tr.record(t0.addingTimeInterval(1), regs: nil, rows: nil)
+    tr.record(t0.addingTimeInterval(2), regs: [30, 1], rows: fmt.rows([30, 1], start: 100, wordSwap: false))
+    #expect(tr.total == 3 && tr.failures == 1)
+    #expect(tr.series(0, since: t0).map(\.v) == [10, nil, 30])   // Hex 用原始值畫圖
+    #expect(tr.stats(0, since: t0) == .init(min: 10, max: 30, avg: 20, first: 10, last: 30))
+    #expect(tr.stats(0, since: t0.addingTimeInterval(1.5))?.min == 30)
+
+    let csv = tr.csvRows(format: .uint16, wordSwap: false, start: 100)
+    #expect(csv.count == 6)
+    #expect(csv[0].suffix(3) == ["100", "000A", "10"])
+    #expect(csv[2].suffix(3) == ["100", "", ""])   // 失敗的那次留空
+
+    for i in 0..<(ModbusTrend.keep + 5) { tr.record(t0.addingTimeInterval(Double(10 + i)), regs: [1, 1], rows: fmt.rows([1, 1], start: 100, wordSwap: false)) }
+    #expect(tr.reads.count == ModbusTrend.keep)
+}

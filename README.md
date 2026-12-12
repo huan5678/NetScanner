@@ -16,6 +16,7 @@
 - **SNMP Walk**：支援 v1、v2c、v3；v3 驗證可選 MD5、SHA-1、SHA-256、SHA-512，加密可選 DES、AES-128。可從任意 OID 開始走訪，結果分頁顯示（每頁 50～500 筆）、可過濾、匯出 CSV；每台主機的 community／v3 帳密存在 macOS 鑰匙圈（Keychain）。
 - **匯入 MIB 檔**：在 SNMP 設定欄匯入設備廠商的 .mib，結果會改用 MIB 的名稱、列舉值（例如 up (1)）與說明。
 - **Modbus TCP**：掃描時對 502 port 讀取裝置識別（廠商、型號、版本）。在主機頁切到 Modbus：讀取 coils／discrete inputs／holding／input registers（UInt16、Int16、Hex、UInt32、Int32、Float32，32 位元可切換 word 順序）、寫入 coil 與 holding register（需先勾選確認，再經對話框確認，寫完自動讀回）、依你輸入的範圍掃描 unit ID、裝置識別。
+- **Modbus 輪詢趨勢**：在主機頁 Modbus 工具的設定欄打開「輪詢」，執行鈕變成「開始輪詢」，每 250 ms／500 ms／1 s／5 s 用同一個連線重讀同一段位址。上方是選取位址的趨勢大圖（讀取失敗的時間點標成淡橙色），下方每個位址一列有各自縮放的小圖、最小／最大與 5 分鐘變化；每個位址保留最近 10,000 筆，可匯出 CSV。輪詢中不能寫入。
 - **UDP port 掃描**：對 DNS（53）、NTP（123）、NetBIOS（137）、SNMP（161）、SSDP（1900）、mDNS（5353）送出各協定的查詢封包，有回應才列為開放。SNMP 會顯示裝置描述（sysDescr，community `public`）、SSDP 顯示 `Server:`，NetBIOS 回傳的 Windows 電腦名稱在查不到 DNS 名稱時會當作主機名稱。
 - **新裝置偵測**：App 會記住看過的每台裝置（MAC 或 IP），掃描完成後把第一次出現的主機標成橙色「新」，並多一個「台新裝置」大數字可點來只看它們。第一次掃描只記錄、不標示；停止的掃描不記錄。
 - **我的最愛**：主機加星號後會記住；以 MAC 位址辨識，DHCP 換了 IP 也對得上（沒有 MAC 時才用 IP）。
