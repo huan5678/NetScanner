@@ -5,6 +5,7 @@ struct ScanCommands {
     var page: SidebarItem
     var scanning: Bool
     var hostBusy: Bool
+    var decoding: Bool
     var editingDevice: Bool
     var hasHosts: Bool
     var hasFavorites: Bool
@@ -61,7 +62,7 @@ struct AppCommands: Commands {
 
             Button("執行目前的工具") { c?.run() }
                 .keyboardShortcut(.return)
-                .disabled(c?.toolsEnabled != true || c?.hostBusy == true)
+                .disabled(c?.toolsEnabled != true || c?.hostBusy == true || c?.decoding == true)
 
             Divider()
 

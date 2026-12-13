@@ -17,6 +17,9 @@
 - **SNMP Walk**：支援 v1、v2c、v3；v3 驗證可選 MD5、SHA-1、SHA-256、SHA-512，加密可選 DES、AES-128。可從任意 OID 開始走訪，結果分頁顯示（每頁 50～500 筆）、可過濾、匯出 CSV；每台主機的 community／v3 帳密存在 macOS 鑰匙圈（Keychain）。
 - **匯入 MIB 檔**：在 SNMP 設定欄匯入設備廠商的 .mib，結果會改用 MIB 的名稱、列舉值（例如 up (1)）與說明。
 - **Modbus TCP**：掃描時對 502 port 讀取裝置識別（廠商、型號、版本）。在主機頁切到 Modbus：讀取 coils／discrete inputs／holding／input registers（UInt16、Int16、Hex、UInt32、Int32、Float32，32 位元可切換 word 順序）、寫入 coil 與 holding register（需先勾選確認，再經對話框確認，寫完自動讀回）、依你輸入的範圍掃描 unit ID、裝置識別。
+- **Modbus 解碼比對**：讀取 Holding 或 Input Registers 後按「解碼比對」。上方選取位址，下方用原始 Hex 並列 32 或 64 位元的浮點數、有號與無號整數，顯示 Bit 15 至 Bit 0。可用箭頭逐格比較，或從右欄跳到有標籤的位址。切換手冊 0／1 起算只會改變顯示編號。資料不足時不補零。
+  - 每個字母代表一個 byte。32 位元排列為 ABCD、BADC、CDAB、DCBA。64 位元對應 ABCDEFGH、BADCFEHG、GHEFCDAB、HGFEDCBA，反轉字序時會反轉全部四個 16 位元 word。
+  - 比對固定使用開啟當下最近一次成功讀取的資料，不會另外連線或寫入設備。已啟動的輪詢繼續記錄，按「結束比對」回到原本的表格或趨勢。比對不套用標籤倍率或偏移，也不改變原本的格式、word 順序或讀寫位址。
 - **Modbus 輪詢趨勢**：在主機頁 Modbus 工具的設定欄打開「輪詢」，執行鈕變成「開始輪詢」，每 250 ms／500 ms／1 s／5 s 用同一個連線重讀同一段位址。上方是選取位址的趨勢大圖（讀取失敗的時間點標成淡橙色），下方每個位址一列有各自縮放的小圖與最小／最大；每個位址保留最近 10,000 筆，可匯出 CSV。輪詢中不能寫入。
 - **Modbus 位址標籤**：點表格的名稱欄，在設定欄幫位址取名字並設定倍率、偏移與單位（值 ＝ 原始值 × 倍率 ＋ 偏移），例如「位址 0 ＝ 溫度，×0.1 °C」。一般讀取與輪詢的表格、趨勢圖都改顯示換算後的值；標籤依主機、Unit ID 與資料表記住，CSV 會同時有原始值與換算值。
 - **UDP port 掃描**：對 DNS（53）、NTP（123）、NetBIOS（137）、SNMP（161）、SSDP（1900）、mDNS（5353）送出各協定的查詢封包，有回應才列為開放。SNMP 會顯示裝置描述（sysDescr，community `public`）、SSDP 顯示 `Server:`，NetBIOS 回傳的 Windows 電腦名稱在查不到 DNS 名稱時會當作主機名稱。
@@ -161,6 +164,7 @@ Sources/ScannerCore/     掃描核心（無 UI，可單元測試）
   SNMP.swift             SNMP v1/v2c/v3（USM 驗證與加密）、walk
   CredentialStore.swift  Keychain 存取
   Modbus.swift           Modbus TCP 讀寫、裝置識別、數值格式、輪詢趨勢、位址標籤
+  RegisterPreview.swift  Modbus 暫存器唯讀快照與四種排列解碼
   Traceroute.swift       呼叫系統 traceroute、解析輸出、累積每一跳的統計
   Traffic.swift          IF-MIB 介面清單、流量計數器讀取與速率換算
 Sources/NetScanner/      SwiftUI App

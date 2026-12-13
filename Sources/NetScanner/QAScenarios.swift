@@ -128,6 +128,17 @@ import SwiftUI
         var session: HostSession { model.session(for: key) }
         func waitSession() async { while session.busy { try? await Task.sleep(for: .milliseconds(100)) } }
 
+        func decode(_ address: Int, wide: Bool, narrow: Bool = false) async {
+            let size = narrow ? NSSize(width: 1000, height: 600) : NSSize(width: 1320, height: 820)
+            deviceDemo(model, selection: selection, size: size, editing: false, hostPage: true)
+            showInspector.wrappedValue = true
+            let plc = model.hosts[IPv4.parse("192.168.1.21")!]!
+            let host = model.session(for: plc.favoriteKey)
+            host.step = .modbus
+            try? await Task.sleep(for: .milliseconds(200))
+            host.modbus.previewDemo(address: address, wide: wide)
+        }
+
         return [
             Scenario(id: "01-empty", title: "第一次開啟",
                      expect: "掃描列在最上方；下面顯示「共 254 個位址、49 個 port」；引導說明在下方空白區域的正中央（垂直、水平都置中），提到 ⌘R 與區域網路權限。") {
@@ -586,6 +597,22 @@ import SwiftUI
                      expect: "主機頁在工具列下方使用同一份設備編輯表單，可捲動。") {
                 showInspector.wrappedValue = true
                 deviceDemo(model, selection: selection, size: NSSize(width: 1100, height: 720), editing: true, hostPage: true)
+            },
+            Scenario(id: "25a-decode", title: "Modbus 解碼比對",
+                     expect: "位址 101 的 CC41 0000 在 BADC 顯示 25.5。") {
+                await decode(101, wide: false)
+            },
+            Scenario(id: "25b-decode-wide", title: "64 位元比對",
+                     expect: "位址 104 在 ABCDEFGH 顯示 25.5，各欄可查閱完整數值。") {
+                await decode(104, wide: true)
+            },
+            Scenario(id: "25c-decode-narrow", title: "最小視窗",
+                     expect: "位址 103，8001 的 Bit 15 與 0 亮起。") {
+                await decode(103, wide: false, narrow: true)
+            },
+            Scenario(id: "25d-decode-end", title: "尾端缺值",
+                     expect: "111 只剩一個暫存器，顯示缺值，下一個位址停用。") {
+                await decode(111, wide: true)
             },
         ]
     }
