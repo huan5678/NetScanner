@@ -54,6 +54,14 @@ Click the pencil or type `note .21` in the command bar. Enter an alias, location
 
 </details>
 
+### Compare two site visits
+
+After a scan, click **Save snapshot** and give the result a name such as “Before installation”. Save the next result separately. Open **Scan snapshots** and choose two snapshots from the same site. Each row shows both observations side by side. Select a change count to filter, search by name, IP or MAC, then use **Export diff CSV** to export the visible rows. **View history** shows the first and last observations by MAC or IP across saved snapshots.
+
+A unique MAC at a different IP counts as a move. A different MAC at the same IP needs review. If the ranges or checks differ, a scan was stopped, ARP was unavailable or only favorites were checked, unmatched devices are marked uncertain. “Not seen” alone does not establish an outage.
+
+Snapshots are local files in the app’s Application Support folder. They include device names, aliases, addresses, vendors and observed port numbers. They exclude notes, management URLs, service banners and credentials. Treat exports as private inventory data.
+
 ### Find out which devices went offline together
 
 Add the gateway, switch, and devices you want to track to **Favorites**, then open **Connection Quality**. Compare the timeline strips to see whether packet loss occurred at the same time. Select a host to inspect latency, jitter, and packet loss.

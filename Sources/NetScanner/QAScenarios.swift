@@ -6,6 +6,8 @@ import ScannerCore
 import SwiftUI
 
 @MainActor enum QARunner {
+    static let snapshotFolder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    static let showHistory = Notification.Name("QAShowSnapshotHistory")
     static var sidebarChanges = 0
     static let openSites = Notification.Name("QAOpenSites")
     static let selectFirstSNMPRow = Notification.Name("QASelectFirstSNMPRow")
@@ -41,6 +43,10 @@ import SwiftUI
             var entry = ["id": prefix + sc.id, "title": sc.title, "expect": sc.expect, "image": file]
             if let d = defaultButtonTitle(), !d.isEmpty { entry["auto"] = "對話框的預設按鈕（Return）：\(d)" }
             manifest.append(entry)
+            if model.namingSnapshot {
+                model.namingSnapshot = false
+                try? await Task.sleep(for: .milliseconds(450))
+            }
         }
         // 清掉測試時加的最愛
         for h in model.hosts.values where model.favoriteKey(for: h) != nil { model.toggleFavorite(h) }
@@ -48,6 +54,7 @@ import SwiftUI
         if let data = try? JSONSerialization.data(withJSONObject: manifest, options: [.prettyPrinted, .sortedKeys]) {
             try? data.write(to: out.appendingPathComponent("\(prefix)manifest.json"))
         }
+        try? FileManager.default.removeItem(at: snapshotFolder)
         NSApp.terminate(nil)
     }
 
@@ -615,8 +622,65 @@ import SwiftUI
                      expect: "111 只剩一個暫存器，顯示缺值，下一個位址停用。") {
                 await decode(111, wide: true)
             },
+            Scenario(id: "27a-snapshots", title: "快照左右比對",
+                     expect: "相同 MAC 換 IP、同 IP 換 MAC、名稱變更、缺 MAC、未再出現與新增。") {
+                mainWindow()?.setContentSize(NSSize(width: 1280, height: 800))
+                func device(_ n: Int, _ name: String, mac: Int?) -> SnapshotHost {
+                    var h = ScanHost(ipValue: IPv4.parse("192.168.1.\(n)")!)
+                    h.mac = mac.map { String(format: "02:AA:10:00:00:%02d", $0) }
+                    h.name = name
+                    return SnapshotHost(h)
+                }
+                let first = [device(40, "Collector", mac: 40), device(50, "Printer", mac: 50),
+                             device(23, "Meter", mac: 23), device(30, "Sensor", mac: 30),
+                             device(65, "Controller", mac: 65), device(8, "NAS-01", mac: 8)]
+                let last = [device(41, "Collector", mac: 40), device(55, "Printer", mac: 50),
+                            device(23, "Meter", mac: 73), device(30, "Sensor", mac: nil),
+                            device(8, "NAS-02", mac: 8), device(31, "PLC-B", mac: 31), device(32, "Meter-B", mac: 32)]
+                let targets = try! NetScan.parseRange("192.168.1.0/24")
+                for (i, records) in [first, last].enumerated() {
+                    let snapshot = ScanSnapshot(siteID: model.site.id, name: i == 0 ? "Before" : "After",
+                                                time: Date().addingTimeInterval(Double(i - 1) * 3600),
+                                                targets: targets, ports: [443], observed: records)
+                    try! await model.archive.save(snapshot)
+                }
+                selection.wrappedValue = .snapshots
+            },
+            Scenario(id: "27b-history", title: "設備歷史",
+                     expect: "顯示首次及最後觀測時間與位址變更。") {
+                NotificationCenter.default.post(name: showHistory, object: nil)
+            },
+            Scenario(id: "27c-snapshots-narrow", title: "窄視窗快照比對",
+                     expect: "1000 × 600 仍看得到左右兩次的 IP 與 MAC。") {
+                NotificationCenter.default.post(name: showHistory, object: nil)
+                mainWindow()?.setContentSize(NSSize(width: 1000, height: 600))
+            },
+            Scenario(id: "27d-snapshot-partial", title: "僅重查最愛",
+                     expect: "未涵蓋的位址列為無法判定，不列為未再出現。手動加入但沒有觀測到的設備不列入快照。") {
+                let h = ScanHost(ipValue: IPv4.parse("192.168.1.41")!)
+                model.hosts[h.id] = h
+                let prior = model.observedCount
+                _ = try! model.openManualHost("192.0.2.199")
+                precondition(model.observedCount == prior)
+                model.finishScan(observed: [h], ips: [h.id], ports: [443], favoritesOnly: true, cancelled: false)
+                var copy = model.capture!
+                precondition(copy.hosts.count == 1 && copy.hosts.first?.ip == h.ip)
+                copy.name = "Favorites"
+                try! await model.archive.save(copy)
+                model.savedSnapshot = copy.id
+                selection.wrappedValue = .snapshots
+            },
+            Scenario(id: "27e-snapshot-save", title: "儲存快照",
+                     expect: "顯示目標位址、檢查條件和觀測台數，名稱空白時不可儲存。") {
+                let h = ScanHost(ipValue: IPv4.parse("192.168.1.41")!)
+                model.finishScan(observed: [h], ips: [h.id], ports: [443], favoritesOnly: false, cancelled: false)
+                model.savedSnapshot = nil
+                model.namingSnapshot = true
+            },
             Scenario(id: "26a-sites", title: "案場工作區：多個符合",
                      expect: "工具列顯示台中一廠，兩組設定檔符合相同網段，未自動切換。") {
+                model.namingSnapshot = false
+                model.capture = nil
                 deviceDemo(model, selection: selection, size: NSSize(width: 1220, height: 760), editing: false)
                 let catalog = SiteCatalog.shared
                 var a = catalog.current
