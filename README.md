@@ -1,187 +1,157 @@
-<p align="center"><img src="Icon/icon-1024.png" width="128" alt="NetScanner icon"></p>
+<p align="center"><img src="Icon/icon-1024.png" width="96" alt="NetScanner"></p>
 
 # NetScanner
 
-原生 macOS（SwiftUI）區域網路掃描工具：輸入網段，找出哪些 IP 在線、各自開了哪些 port，並查看本機哪些程式正在監聽或連線。
+**English** · [繁體中文](README.zh-TW.md) · [Download the latest release](https://github.com/huan5678/NetScanner/releases/latest) · [Report an issue](https://github.com/huan5678/NetScanner/issues/new)
 
-![掃描結果](docs/screenshots/results.jpg)
+NetScanner is a native macOS LAN scanner for network administrators and field engineers. Keep separate device lists for each site, track connection drops, inspect switch traffic with SNMP, and compare Modbus TCP register values in one window.
 
-## 功能
+**macOS 14 or later** · Apple silicon and Intel · English, Traditional Chinese, Simplified Chinese, Japanese, Korean
 
-- **案場工作區**：按搜尋欄旁的案場名稱，可以新增、改名或切換案場。預設案場沿用既有資料。每個案場分別保存掃描範圍、Port 偏好、最愛、已知設備、設備資料、Modbus 標籤與 SNMP 設定。切換會停止各視窗舊的監測與掃描，捨棄未儲存的設備編輯，回到新案場的主機清單。
-- **案場提示**：編輯案場時可以關聯本機路由設定檔。網卡與 gateway 條件符合時列出所有候選，按確認才切換。系統路由須另行套用。未核對到相符 MAC 時不自動讀寫 SNMP 鑰匙圈，舊版僅依 IP 保存的項目保留原處。
-- **網段掃描**：支援 `192.168.0.5`、`192.168.0.90-110`、`10.0.0.1-10.0.0.50`、`192.168.0.0/24`，可用逗號、空白或換行一次輸入多段（單次上限 65,536 個位址）。
-- **找出在線主機**：ICMP ping（不需 root）＋ 常用 port 的 TCP 探測；有回 ARP 的主機即使擋 ping 也會列出。
-- **主機資訊**：名稱（DNS／mDNS 反查）、MAC 位址、製造商（IEEE OUI 對照表），隨機（私有）MAC 會特別標示。
-- **設備資料**：在「所有主機」點列尾的鉛筆、按右鍵選「編輯設備資料」，或在指令列輸入 `note .21`，直接在該列下方編輯別名、位置、資產編號、標籤、管理網址與備註。主機頁也有鉛筆按鈕。標籤可用逗號分隔或按 Return 加入。按「儲存」才會更新，清空別名會恢復原始名稱。搜尋欄可找別名、原始名稱、位置、資產編號與標籤。
-- **TCP port 掃描**：預設約 50 個常用 port，也可自訂（例如 `1-1024,3389`）；會抓服務 banner（例如 `SSH-2.0-OpenSSH`、HTTP 的 `Server:`）。
-- **單一視窗**：左側是主機清單，點一台進主機頁，用 Port｜SNMP｜Modbus｜Trace｜Traffic 分段切換五個工具（⌘1–5），每個工具各自執行（⌘↩）；右側設定欄只放目前工具的參數（⌥⌘I 開關）。
-- **SNMP Walk**：支援 v1、v2c、v3；v3 驗證可選 MD5、SHA-1、SHA-256、SHA-512，加密可選 DES、AES-128。可從任意 OID 開始走訪，結果分頁顯示（每頁 50～500 筆）、可過濾、匯出 CSV；每台主機的 community／v3 帳密存在 macOS 鑰匙圈（Keychain）。
-- **匯入 MIB 檔**：在 SNMP 設定欄匯入設備廠商的 .mib，結果會改用 MIB 的名稱、列舉值（例如 up (1)）與說明。
-- **Modbus TCP**：掃描時對 502 port 讀取裝置識別（廠商、型號、版本）。在主機頁切到 Modbus：讀取 coils／discrete inputs／holding／input registers（UInt16、Int16、Hex、UInt32、Int32、Float32，32 位元可切換 word 順序）、寫入 coil 與 holding register（需先勾選確認，再經對話框確認，寫完自動讀回）、依你輸入的範圍掃描 unit ID、裝置識別。
-- **Modbus 解碼比對**：讀取 Holding 或 Input Registers 後按「解碼比對」。上方選取位址，下方用原始 Hex 並列 32 或 64 位元的浮點數、有號與無號整數，顯示 Bit 15 至 Bit 0。可用箭頭逐格比較，或從右欄跳到有標籤的位址。切換手冊 0／1 起算只會改變顯示編號。資料不足時不補零。
-  - 每個字母代表一個 byte。32 位元排列為 ABCD、BADC、CDAB、DCBA。64 位元對應 ABCDEFGH、BADCFEHG、GHEFCDAB、HGFEDCBA，反轉字序時會反轉全部四個 16 位元 word。
-  - 比對固定使用開啟當下最近一次成功讀取的資料，不會另外連線或寫入設備。已啟動的輪詢繼續記錄，按「結束比對」回到原本的表格或趨勢。比對不套用標籤倍率或偏移，也不改變原本的格式、word 順序或讀寫位址。
-- **Modbus 輪詢趨勢**：在主機頁 Modbus 工具的設定欄打開「輪詢」，執行鈕變成「開始輪詢」，每 250 ms／500 ms／1 s／5 s 用同一個連線重讀同一段位址。上方是選取位址的趨勢大圖（讀取失敗的時間點標成淡橙色），下方每個位址一列有各自縮放的小圖與最小／最大；每個位址保留最近 10,000 筆，可匯出 CSV。輪詢中不能寫入。
-- **Modbus 位址標籤**：點表格的名稱欄，在設定欄幫位址取名字並設定倍率、偏移與單位（值 ＝ 原始值 × 倍率 ＋ 偏移），例如「位址 0 ＝ 溫度，×0.1 °C」。一般讀取與輪詢的表格、趨勢圖都改顯示換算後的值；標籤依主機、Unit ID 與資料表記住，CSV 會同時有原始值與換算值。
-- **UDP port 掃描**：對 DNS（53）、NTP（123）、NetBIOS（137）、SNMP（161）、SSDP（1900）、mDNS（5353）送出各協定的查詢封包，有回應才列為開放。SNMP 會顯示裝置描述（sysDescr，community `public`）、SSDP 顯示 `Server:`，NetBIOS 回傳的 Windows 電腦名稱在查不到 DNS 名稱時會當作主機名稱。
-- **新裝置偵測**：App 會記住看過的每台裝置（MAC 或 IP），掃描完成後把第一次出現的主機標成橙色「新」，並多一個「台新裝置」大數字可點來只看它們。第一次掃描只記錄、不標示；停止的掃描不記錄。
-- **我的最愛**：主機加星號後會記住；以 MAC 位址辨識，DHCP 換了 IP 也對得上（沒有 MAC 時才用 IP）。
-- **本機連線**：用 `lsof` 列出本機哪些 port 在監聽、哪些連線正在使用；可選取一列結束佔用該 port 的程式。
-- **本機路由**：調整網路服務順序（決定哪張網卡負責對外），設定各服務的 DHCP／手動 IP，以及永久靜態路由（例如內部網段 `10.0.0.0/255.0.0.0` 走有線網路的 gateway、其餘走 Wi‑Fi）。底層是 `networksetup`，套用前會列出要執行的指令，再由 macOS 跳出管理員密碼框；也可以查看目前的路由表。
-- **路由設定檔**：把服務順序、各服務的 IP 設定與靜態路由存成一組（例如「公司」「家裡」），一鍵切換；套用時只執行跟目前不同的指令，這台 Mac 沒有的服務會略過並提示。
-- **路由設定檔自動切換**：每組路由設定檔可以設自動套用條件（網路服務，加上預設 gateway 所在網段），不需要定位權限。插拔網卡、換 Wi‑Fi 或 gateway 改變時自動比對：本機路由頁最上方顯示目前網路符合哪一組；App 在背景時跳 macOS 通知「偵測到『公司』的網路」，按「套用…」會打開本機路由頁並列出要執行的指令，再輸入管理員密碼。只會提醒、不會自己改設定，同一個網路只提醒一次。
-- **Wake-on-LAN**：對有 MAC 的主機送喚醒封包（主機頁的「喚醒」、我的最愛卡片右鍵，或指令列打 `wake .20`、`wake AA:BB:CC:DD:EE:FF`）；送出後每隔幾秒 ping 一次，約 60 秒內回報是否上線。只能喚醒同一個區網、而且有開啟 WoL 的設備。
-- **Traceroute**：主機頁的 Trace 工具（或指令列打 `trace .20`）用 macOS 內建的 traceroute 追路徑，不需要管理員權限。預設每 5 秒追一輪（可選 1／5／10 秒，或只跑一輪），累積每一跳的掉封包、平均與最差延遲，標出「從第幾跳開始變慢」；不回應的跳會註明通常不是斷線。點一跳看它最近每一輪的延遲。
-- **SNMP 介面流量**：主機頁的 Traffic 工具（或指令列打 `traffic .2`）先讀交換器／路由器的介面清單，再每 2／5／10／30 秒讀一次各介面的流量計數器（64 位元 ifHC*；只支援 v1 的設備改用 32 位元並處理歸零），換算成即時速率。上方是選取介面的進出流量圖（標出線路速率的 80%），下方每個介面一列，依流量排序，有進、出、使用率與 5 分鐘最高；可切換 bps／Bytes/s。連線設定跟 SNMP 工具共用。
-- **連線品質**：同時持續 ping 多台主機（預設監測我的最愛，指令列打 `ping .40` 再加一台），每 1／2／5 秒一次。頁面有正常／不穩／斷線台數、所有主機的延遲比較圖（滑鼠移上去看每台當下的延遲）、每台的延遲小圖與時間色帶（哪幾秒掉封包一目了然），以及選取主機的最低／平均／最高／抖動／掉封包率；保留最近 30 分鐘，可匯出 CSV。
-- **過濾與匯出**：即時過濾名稱、IP、廠商、服務；匯出 CSV（Excel 可直接開啟中文）。
-- **多語系**：繁體中文、简体中文、English、日本語、한국어。
+![The Sites menu shows two matching networks while the host list displays device names and locations for the current site](docs/screenshots/sites-en.jpg)
 
-| 本機連線 | 結束佔用 port 的程式 |
+*Both plants use 192.168.1.0/24. NetScanner lists the matching sites and lets you choose which device records to open. All screenshots use sample data.*
+
+## Download and update
+
+Open [GitHub Releases](https://github.com/huan5678/NetScanner/releases/latest) and expand **Assets**. To identify your Mac, choose the Apple menu → **About This Mac**.
+
+| Your Mac | Choose the file ending in |
 | --- | --- |
-| ![本機連線](docs/screenshots/local-connections.jpg) | ![結束程式](docs/screenshots/end-process.jpg) |
+| **Chip** shows an Apple M-series chip | `AppleSilicon-M-arm64.dmg` |
+| **Processor** shows Intel | `Intel-x86_64.dmg` |
 
-## 系統需求
+Open the DMG and drag **NetScanner** into **Applications**. You can also extract the ZIP for your Mac and move the app into **Applications**. The [v0.14 release](https://github.com/huan5678/NetScanner/releases/tag/v0.14) is signed with Developer ID and notarized by Apple.
 
-- macOS 14 Sonoma 以上，Apple Silicon 與 Intel Mac 皆可
-- 從原始碼建置需要 Xcode（或 Command Line Tools）提供的 Swift 5.10 以上
+> **Upgrading from v0.13 or earlier?** The signing certificate has changed. Quit NetScanner and install the latest release manually once. From v0.13.1 or a later official release, choose **NetScanner → Check for Updates… → Update and Relaunch**.
 
-## 建置與執行
+## First run
+
+1. **Check the site.** The toolbar shows the current site next to the search field. Start with the default site. It also holds your existing data after an upgrade.
+2. **Find a device.** In **All Hosts**, check the address range and press Return. Allow Local Network access if macOS prompts you. If you already know the device’s IPv4 address, press **⌘K** to open it directly.
+3. **Choose a tool.** Click the SNMP or Modbus count to filter the list. Double-click a row to open the host, or click the pencil at the end of the row to edit its details.
+
+Only use NetScanner on networks you own or have permission to maintain. To change the interface language, open **NetScanner → Settings…** (⌘,) and relaunch the app.
+
+## Field workflows
+
+### Two sites use the same IP address
+
+At Plant 1, `192.168.1.21` belongs to the Line 1 PLC. At Plant 2, it belongs to a power meter. Create a site for each plant in the toolbar. Each site keeps its own address range, port preferences, favorites, known devices, notes, and Modbus labels. Renaming a site preserves its records.
+
+Click the pencil or type `note .21` in the command bar. Enter an alias, location, asset ID, tags, management URL, and notes. You can then find the device by searching for “Line 1” or its asset ID. Clear the alias to show the original hostname again.
+
+**Save edits before switching.** Switching sites stops scans and monitoring in all windows and discards unsaved device edits. Linking a route profile helps NetScanner suggest a site. Applying changes to system routes requires separate confirmation.
+
+<details>
+<summary>Device editor and local storage</summary>
+
+![Editing the alias, location, asset ID, management URL, tags, and notes below the row for .21](docs/screenshots/device-editor-en.jpg)
+
+- Device notes stay on this Mac. Host list CSV exports exclude them. Management URLs must use HTTP or HTTPS without embedded credentials and open only when clicked. Keep passwords and tokens out of notes and URLs.
+- Within a site, notes follow a device to a new IP if its MAC address stays the same. Without a MAC address, notes are keyed by IP only. NetScanner does not automatically transfer them when a MAC address becomes available.
+- SNMP connection settings are scoped to a site and device. NetScanner accesses saved SNMP credentials in macOS Keychain only when the observed MAC matches the device. Legacy entries saved by IP alone remain in place.
+
+</details>
+
+### Find out which devices went offline together
+
+Add the gateway, switch, and devices you want to track to **Favorites**, then open **Connection Quality**. Compare the timeline strips to see whether packet loss occurred at the same time. Select a host to inspect latency, jitter, and packet loss.
+
+![Connection Quality compares six hosts, with an unstable core switch and an offline PLC-B](docs/screenshots/quality-en.jpg)
+
+- **Connection Quality** samples every 1, 2, or 5 seconds, keeps the last 30 minutes, and exports CSV.
+- **Trace** compares latency and packet loss at each hop. If later hops and the destination respond normally, one silent hop alone does not establish an outage.
+- **Traffic** uses SNMP to show inbound and outbound rates, utilization, and the five-minute peak for each interface. Sample every 2, 5, 10, or 30 seconds and display rates in bps or Bytes/s.
+
+### A meter or PLC reading differs from the display
+
+After reading Holding or Input Registers, click **Compare formats**. Select a starting address in the upper table to compare four byte orders below. In this sample, `CC41 0000` gives **25.5** as a Float32 in **BADC** order. Check the device manual and display to confirm the intended format.
+
+![Four interpretations of the raw data at address 101, with bits 15 through 0 shown below](docs/screenshots/decode-en.jpg)
+
+The comparison freezes the latest successful sample when you open it. It makes no additional connection or write. Switching between zero-based and one-based numbering changes only the displayed manual number. Any polling already in progress continues to record samples.
+
+> **Before writing, verify the device, Unit ID, table, and address.** Writing a coil or holding register can start or stop machinery. NetScanner requires two confirmations, then reads the value back. Writes are disabled during polling.
+
+<details>
+<summary>Modbus formats, trends, and scaling</summary>
+
+- Read coils, discrete inputs, holding registers, and input registers. Standard display formats include UInt16, Int16, Hex, UInt32, Int32, and Float32. You can also view device identification and check Unit IDs.
+- Compare 32-bit and 64-bit floating-point values, signed integers, and unsigned integers. Each letter represents one byte. The 32-bit orders are ABCD, BADC, CDAB, and DCBA. The 64-bit orders are ABCDEFGH, BADCFEHG, GHEFCDAB, and HGFEDCBA. Incomplete samples are never padded with zeros.
+- Address labels belong to a site, device, Unit ID, and table. Readings and charts use **raw value × scale + offset**. The comparison uses the raw data.
+- Poll every 250 ms, 500 ms, 1 second, or 5 seconds. Each address retains up to 10,000 samples. CSV exports include both raw and scaled values.
+
+</details>
+
+## Tools and shortcuts
+
+On a host page, use **⌘1–5** to select Port, SNMP, Modbus, Trace, or Traffic. **⌘Return** runs the selected tool. **⌥⌘I** toggles the inspector. Type the commands below in the **All Hosts** command bar.
+
+| Action | Command or shortcut |
+| --- | --- |
+| Open a host or edit its notes | `open .21`, `note .21` |
+| Monitor connection quality or inspect the route | `ping .21`, `trace .21` |
+| View a switch’s SNMP data or interface traffic | `snmp .2`, `traffic .2` |
+| Rescan, rescan favorites only, or stop the current task | ⌘R, ⇧⌘R, ⌘. |
+| Toggle a favorite or export the host list | ⌘D, ⇧⌘E |
+
+The shorthand `.21` uses the first three octets of the first IPv4 address in the current range. Use a full IP address when working across subnets. Commands such as `ping` and `traffic` start the tool immediately. Use `open` to inspect the host first.
+
+<details>
+<summary>Other tools and interpreting results</summary>
+
+- **LAN scans** accept individual IPv4 addresses, ranges, and CIDR blocks, including multiple ranges up to 65,536 addresses per scan. The first completed scan establishes a baseline. Later scans flag new devices. Stopped scans do not update the known-device list.
+- **MAC addresses and vendors** are generally visible only on a directly connected subnet. Routed networks and VPNs may lack these details. If all local MAC addresses are missing, check **System Settings → Privacy & Security → Local Network**.
+- **Port** supports custom TCP ports and displays service information. UDP checks cover DNS, NTP, NetBIOS, SNMP, SSDP, and mDNS. A missing response does not prove that a port is closed.
+- **SNMP Walk** supports v1, v2c, and v3. Set a starting OID, import vendor MIBs, filter results, and export CSV. SNMPv3 supports MD5, SHA-1, SHA-256, and SHA-512 authentication and DES or AES-128 encryption.
+- **Local Connections** shows listeners and connections owned by the current user. Ending a process targets only the selected PID and requires confirmation.
+- **Local Routes** saves service order, DHCP or manual IP settings, and persistent static routes. Review the proposed changes before macOS asks for administrator authorization.
+- **Wake-on-LAN** can wake an enabled device on the same LAN when its MAC is known. NetScanner checks for a response for about 60 seconds.
+
+</details>
+
+## Build from source
+
+Use macOS 14 or later with Xcode or Command Line Tools providing Swift 5.10 or later. For a ready-to-use app, [download a release](https://github.com/huan5678/NetScanner/releases/latest).
 
 ```bash
 git clone https://github.com/huan5678/NetScanner.git
 cd NetScanner
-./fetch-oui.sh      # 下載 IEEE 廠商對照表（約 6MB），只需執行一次
-./build-app.sh      # 編譯 release 版並打包成 build/NetScanner.app
+./fetch-oui.sh
+./build-app.sh
 open build/NetScanner.app
 ```
 
-### `fetch-oui.sh`
+`fetch-oui.sh` downloads the IEEE vendor database to `Resources/oui.txt`. You can skip it if you do not need vendor names. The app runs without App Sandbox. The default build produces a Universal app and uses a local signing identity when available, falling back to ad hoc signing.
 
-從 IEEE 官方下載 MAC 廠商對照表到 `Resources/oui.txt`。檔案不放進 git；沒有它也能建置，只是「製造商」欄會是空的。想更新對照表時重新執行即可，之後要再跑一次 `build-app.sh`。
+<details>
+<summary>Development, tests, and translations</summary>
 
-### `build-app.sh`
+- [ScannerCore](Sources/ScannerCore/) contains networking and protocol logic. [NetScanner](Sources/NetScanner/) contains the SwiftUI interface. See the [UI design guide (Traditional Chinese)](DESIGN.md) and [test suite](Tests/ScannerCoreTests/).
+- Run `swift test`. Tests use loopback connections, a local SNMP test agent, and a simulated Modbus server. The live network tests `liveUDP` and `liveModbus` are skipped by default. The [QA script](scripts/qa-run.sh) builds a separate app for screenshots.
+- Traditional Chinese is the development language. To add a language, copy the [English strings file](Resources/en.lproj/Localizable.strings), translate the values on the right, then update [Info.plist](Info.plist), [SettingsView.swift](Sources/NetScanner/SettingsView.swift), and the [translationsHaveSameKeys test](Tests/ScannerCoreTests/ScannerCoreTests.swift).
 
-```bash
-./build-app.sh [universal|arm64|x86_64] [--zip] [--dmg]
-```
+</details>
 
-| 參數 | 說明 |
-| --- | --- |
-| `universal`（預設） | 同時包含 Apple Silicon 與 Intel 的執行檔 |
-| `arm64` | 只給 Apple Silicon（M 系列）Mac |
-| `x86_64` | 只給 Intel Mac |
-| `--zip` | 另外壓成 zip，版本取自 `Info.plist`：`NetScanner-v<版本>-AppleSilicon-M-arm64.zip`、`NetScanner-v<版本>-Intel-x86_64.zip`（universal 為 `-Universal.zip`） |
-| `--dmg` | 另外做成 DMG（檔名規則同 zip，副檔名 `.dmg`）：裡面是 App 與「應用程式」資料夾捷徑，打開後拖過去就安裝 |
+<details>
+<summary>Maintainers · Signing, notarization, and packaging</summary>
 
-流程：
+The [build script](build-app.sh) accepts `universal`, `arm64`, or `x86_64`. Use `--zip` for the updater archive and `--dmg` for the drag-and-drop installer. `--developer-id` signs without submitting to Apple. The legacy `--bridge` option is only for building the v0.13.1 transition release from the [transition source tree](https://github.com/huan5678/NetScanner/tree/v0.13.1) with the updater fix.
 
-1. `swift build -c release --arch …`
-2. 組出 `build/NetScanner.app`：放入執行檔、`Info.plist`、各語言的 `*.lproj`、`oui.txt`（若存在）
-3. 由 `Icon/icon-1024.png` 產生 `AppIcon.icns`
-4. 預設沿用本機可用的簽章身分，找不到時使用臨時簽章。正式發行須明確指定下列模式。
-5. 加了 `--zip` 時壓成 zip、加了 `--dmg` 時做成 DMG
-
-### 簽章轉換與 Apple 公證
-
-- 在含更新器修正的 v0.13 原始碼上，以 `./build-app.sh arm64 --bridge --zip` 及 `./build-app.sh x86_64 --bridge --zip` 製作 v0.13.1。這一版必須使用與 v0.13 完全相同的舊憑證，無法以 Developer ID 代替。缺少正確憑證時會停止。
-- 先讓過渡版成為最新版本，供舊版使用者更新。v0.13.1 只接受指定 Apple 團隊以 Developer ID Application 簽署的 NetScanner。待正式版取代過渡版後，仍在 v0.13 的使用者需手動安裝新版一次。
-- 在已整合簽章腳本的 v0.14 以上原始碼上，使用 `--developer-id` 可用 Hardened Runtime 與安全時間戳記簽章，不提交公證。用 `--notarize` 會另外把程式送交 Apple，等待核准並附加及驗證公證票證。兩者都不會自動發布 GitHub Release。
-
-首次使用時，在本機終端機執行下列指令，依安全提示輸入 Apple 專用密碼。僅需設定一次；若已有其他設定名稱，可用環境變數 `NOTARY_PROFILE` 選擇。不要將密碼加入命令列、專案或發行包。
+The build script checks the project’s Apple Team ID. For initial setup, run the following command and enter the app-specific password at the secure prompt. To use an existing Keychain profile, set `NOTARY_PROFILE` to its name. Keep passwords out of shell arguments, the repository, and release artifacts.
 
 ```bash
-xcrun notarytool store-credentials NetScanner --apple-id '你的 Apple 帳號' --team-id YR5U4S48F4
+xcrun notarytool store-credentials NetScanner --apple-id 'your Apple Account email' --team-id YR5U4S48F4
 ```
 
-準備公開發行時，依序建置兩種架構。App 通過公證並附上票證後才建立更新 ZIP。DMG 會另行簽章、公證並附加票證。只有全部步驟成功的檔案才可上傳。
+The following commands submit the app and disk image to Apple. Run one architecture at a time.
 
 ```bash
 ./build-app.sh arm64 --notarize --zip --dmg
 ./build-app.sh x86_64 --notarize --zip --dmg
 ```
 
-若等待逾時，保留原檔和提交 ID。以 `scripts/notarize.sh build/NetScanner.app 提交ID` 續查原提交，成功後需從已附加票證的 App 重新封裝。DMG 續查時改傳原 DMG 路徑。不要用相同 ID 配對不同建置。
+The [notarization script](scripts/notarize.sh) attaches and validates tickets. If the wait times out, keep the original artifact and resume with `scripts/notarize.sh build/NetScanner.app SUBMISSION_ID`. For a DMG, substitute the original disk image path. Repackage the stapled app after acceptance. These scripts do not publish a GitHub Release.
 
-App 沒有開 App Sandbox，因為需要執行 `arp`、`lsof` 與使用 ICMP socket。第一次掃描時 macOS 會詢問「區域網路」存取權限，請允許。
-
-### 測試
-
-```bash
-swift test
-```
-
-涵蓋網段／port 解析、ARP 與 `lsof` 輸出解析、廠商查詢、我的最愛的 key、結束程式、UDP 探測封包與回應解析、對本機的實際 TCP／UDP／ICMP 探測，以及各語言翻譯的 key 是否一致。
-
-SNMP 測試會自動用 macOS 內建的 `snmpd` 在隨機 port 起一個測試 agent，實際驗證 v1／v2c／v3（MD5+DES、SHA+AES、只有驗證）與錯誤密碼的處理；Modbus 測試用程式內的假伺服器驗證讀寫、例外、裝置識別與 unit ID 探測。
-
-另有幾個預設略過、會實際送出封包的測試：
-
-```bash
-NETSCAN_LIVE=1 NETSCAN_GATEWAY=192.168.1.1 swift test --filter liveUDP   # UDP：本機 mDNS 與閘道器
-NETSCAN_MODBUS=192.168.1.50:502 swift test --filter liveModbus           # Modbus：唯讀，不會寫入
-```
-
-## 多語系
-
-在選單 **NetScanner → 設定…**（⌘,）選擇介面語言，或選「跟隨系統」。變更後需要重新啟動 App（設定視窗裡有「立即重新啟動」按鈕）。也可以在 macOS「系統設定 → 一般 → 語言與地區 → App」為 NetScanner 單獨指定語言。
-
-![日文介面](docs/screenshots/japanese.jpg)
-
-翻譯檔在 `Resources/<語言>.lproj/Localizable.strings`。開發語言是繁體中文：程式中的字串本身就是繁中，也直接作為翻譯的 key。
-
-新增一種語言：
-
-1. 複製 `Resources/en.lproj` 為 `Resources/<代碼>.lproj`（例如 `fr.lproj`）並翻譯右側的文字
-2. 在 `Info.plist` 的 `CFBundleLocalizations` 加上語言代碼
-3. 在 `Sources/NetScanner/SettingsView.swift` 的 `languages` 加上一項
-4. 在 `Tests/ScannerCoreTests/ScannerCoreTests.swift` 的 `translationsHaveSameKeys` 加上語言代碼，執行 `swift test` 確認沒有漏翻
-
-## 從 Release 下載
-
-到 [Releases](https://github.com/huan5678/NetScanner/releases) 依你的 Mac 下載對應的檔案（Apple 選單 → 關於這台 Mac，看「晶片」或「處理器」）：
-
-- Apple M 系列晶片：`NetScanner-v<版本>-AppleSilicon-M-arm64.zip`
-- Intel 處理器：`NetScanner-v<版本>-Intel-x86_64.zip`
-
-### 打不開？
-
-v0.13 與更早的舊簽章版本未經 Apple 公證。若 macOS 無法驗證來源，請先核對官方 Release 與簽章，勿移除隔離標記。更換發行憑證時，系統可能重新詢問鑰匙圈與區域網路權限。
-
-## 注意事項
-
-- **Modbus 寫入會直接改變設備狀態**（可能啟動或停止機器）。只對你負責且確認過位址意義的設備寫入；寫入前程式會要求勾選確認並再顯示一次要寫入的內容。
-- 掃描 unit ID 時每個請求之間間隔 50 ms，沒回應的 unit 會等到逾時（2 秒），範圍大時會花一些時間。
-- SNMP 的帳密存在登入鑰匙圈。App 更新後（簽章改變）第一次讀取時，macOS 會詢問是否允許 NetScanner 存取，選「永遠允許」即可。
-
-- 請只掃描你擁有或已獲授權的網路。
-- 只能取得**同一個子網段**內主機的 MAC 位址與製造商。
-- 設備資料保存在這台 Mac，與原始掃描結果分開，不會附加到掃描 CSV。有 MAC 時依 MAC 辨識，換 IP 仍可找到註記。沒有 MAC 時僅依 IP 保存，日後取得 MAC 不會自動沿用僅依 IP 保存的資料。不同現場若使用相同 IP 且都沒有 MAC，請先確認設備身分。
-- 管理網址只接受不含帳密的 HTTP 或 HTTPS 網址，點開啟按鈕才會交給瀏覽器。備註、網址與標籤不存入鑰匙圈，請勿填入密碼或權杖。
-- UDP 只掃上面列出的 6 個 port，因為每個協定都需要專用的查詢封包。沒有回應的 UDP port 無法判斷是關閉還是被防火牆丟掉，一律不列出；回 ICMP「port unreachable」的視為關閉。
-- 「本機連線」只看得到目前使用者的程式；系統服務請在終端機執行 `sudo lsof -nP -i`。
-- 「結束程式」只會結束選取的那一個 PID（不像 `pkill` 會用名稱一次結束所有同名程式），且會先確認。
-
-## 專案結構
-
-```
-Sources/ScannerCore/     掃描核心（無 UI，可單元測試）
-  NetScan.swift          網段解析、ping、TCP 探測、ARP、DNS、掃描流程
-  LocalSockets.swift     lsof 解析、結束程式
-  Models.swift           資料結構、廠商查詢
-  Sites.swift            案場識別、資料隔離及候選比對
-  DeviceDetails.swift    本機設備註記、設備識別與搜尋
-  UDPProbe.swift         UDP 探測（DNS、NTP、NetBIOS、SNMP、SSDP、mDNS）
-  BER.swift              ASN.1 BER 編碼／解碼、OID
-  SNMP.swift             SNMP v1/v2c/v3（USM 驗證與加密）、walk
-  CredentialStore.swift  Keychain 存取
-  Modbus.swift           Modbus TCP 讀寫、裝置識別、數值格式、輪詢趨勢、位址標籤
-  RegisterPreview.swift  Modbus 暫存器唯讀快照與四種排列解碼
-  Traceroute.swift       呼叫系統 traceroute、解析輸出、累積每一跳的統計
-  Traffic.swift          IF-MIB 介面清單、流量計數器讀取與速率換算
-Sources/NetScanner/      SwiftUI App
-Resources/*.lproj        翻譯檔
-Icon/icon-1024.png       App 圖示原圖
-docs/spec/               功能規格（SNMP Walk、Modbus TCP）
-```
+</details>
