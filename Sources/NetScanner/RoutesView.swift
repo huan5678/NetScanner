@@ -31,7 +31,7 @@ import UserNotifications
     var profile: String?   // 選取的設定檔名稱
 
     // MARK: 自動套用
-    enum Match: Equatable { case same(String), different(String) }
+    enum Match: Equatable { case same(String), different(String), multiple([String]) }
     /// 目前網路符合哪一組設定檔，以及這台是不是已經是那組設定
     private(set) var match: Match?
     var autoNotify = UserDefaults.standard.object(forKey: "routeAutoNotify") as? Bool ?? true {
@@ -50,8 +50,13 @@ import UserNotifications
 
     /// 比對目前網路；符合時再看設定是否已經相同（相同就不必提醒）
     func refreshMatch() async {
-        guard let n = network, let p = Routes.match(profiles, n) else { match = nil; return }
+        guard let n = network else { match = nil; return }
+        let snapshot = profiles
+        let matches = profiles.filter { $0.trigger.map { Routes.matches($0, n) } ?? false }
+        guard let p = matches.first else { match = nil; return }
+        guard matches.count == 1 else { match = .multiple(matches.map(\.name)); return }
         let now = await current()
+        guard !Task.isCancelled, n == network, snapshot == profiles else { return }
         let plan = try? Routes.plan(p, services: services, configs: now.configs, routes: now.routes)
         match = (plan?.commands.isEmpty ?? false) ? .same(p.name) : .different(p.name)
     }
@@ -103,6 +108,7 @@ import UserNotifications
     }
 
     func deleteProfile() {
+        if let profile { SiteCatalog.shared.unlink(profile) }
         profiles.removeAll { $0.name == profile }
         profile = profiles.first?.name
         notice = nil
@@ -252,6 +258,7 @@ struct RoutesView: View {
                 switch model.match {
                 case .different(let name): Text("符合「\(name)」，但目前的設定跟它不同。").font(.callout.weight(.semibold))
                 case .same(let name): Text("符合「\(name)」，設定相同。").font(.callout).foregroundStyle(.secondary)
+                case .multiple(let names): Text("符合多組設定檔，請自行選擇。").help(names.joined(separator: " · "))
                 case nil: Text("沒有符合條件的設定檔。").font(.callout).foregroundStyle(.secondary)
                 }
             }
@@ -276,6 +283,7 @@ struct RoutesView: View {
                 let state: (LocalizedStringKey, Bool) = switch model.match {
                 case .different(p.name): ("符合 · 設定不同", true)
                 case .same(p.name): ("符合 · 設定相同", false)
+                case .multiple(let names) where names.contains(p.name): ("符合", false)
                 default: ("—", false)
                 }
                 GridRow {

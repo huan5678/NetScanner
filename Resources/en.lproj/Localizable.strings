@@ -663,3 +663,23 @@
 "排列規則" = "Byte order";
 "每個字母代表原始資料的一個 byte。由上到下依序為原順序、字內交換、反轉字序、全部反轉。" = "Each letter denotes one original byte. Rows show the original order, bytes swapped within each word, reversed word order, and all bytes reversed.";
 "快速對照" = "Jump to label";
+
+/* v0.14 */
+"預設案場" = "Default site";
+"請輸入不重複的案場名稱。" = "Enter a unique site name.";
+"案場工作區" = "Sites";
+"切換到「%@」？" = "Switch to “%@”?";
+"切換會停止所有視窗的掃描和監測，捨棄未儲存的設備編輯。系統路由不會改變。" = "Switching stops scans and monitoring in all windows and discards unsaved device edits. System routes stay unchanged.";
+"路由設定檔" = "Route profile";
+"確認切換" = "Switch";
+"新增案場" = "New site";
+"符合目前網路的案場：%lld" = "Sites matching this network: %lld";
+"目前" = "Current";
+"符合" = "Match";
+"編輯案場" = "Edit site";
+"案場名稱" = "Site name";
+"未關聯" = "None";
+"只記住關聯，套用路由需另行確認。" = "Applying routes requires separate confirmation.";
+"查看候選案場" = "View matching sites";
+"設備身分未確認，暫不讀寫鑰匙圈。" = "Device identity unconfirmed. Keychain access is paused.";
+"符合多組設定檔，請自行選擇。" = "Multiple profiles match. Choose one manually.";

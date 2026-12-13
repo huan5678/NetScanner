@@ -7,6 +7,7 @@ import SwiftUI
 
 @MainActor enum QARunner {
     static var sidebarChanges = 0
+    static let openSites = Notification.Name("QAOpenSites")
     static let selectFirstSNMPRow = Notification.Name("QASelectFirstSNMPRow")
     struct Scenario {
         let id: String
@@ -613,6 +614,51 @@ import SwiftUI
             Scenario(id: "25d-decode-end", title: "尾端缺值",
                      expect: "111 只剩一個暫存器，顯示缺值，下一個位址停用。") {
                 await decode(111, wide: true)
+            },
+            Scenario(id: "26a-sites", title: "案場工作區：多個符合",
+                     expect: "工具列顯示台中一廠，兩組設定檔符合相同網段，未自動切換。") {
+                deviceDemo(model, selection: selection, size: NSSize(width: 1220, height: 760), editing: false)
+                let catalog = SiteCatalog.shared
+                var a = catalog.current
+                a.name = "台中一廠"
+                a.profile = "一廠有線"
+                let b = Site(id: "qa-second", name: "台中二廠", profile: "二廠有線")
+                try! catalog.save(a)
+                try! catalog.save(b)
+                let second = AppModel(site: b)
+                second.range = model.range
+                var meter = ScanHost(ipValue: IPv4.parse("192.168.1.21")!)
+                meter.mac = "02:44:6A:7B:02:21"
+                meter.name = "meter.test"
+                second.favorites = [meter.favoriteKey: meter]
+                var details = DeviceDetails()
+                details.alias = "包裝線電表"
+                try! second.devices.save(details, for: meter)
+                routes.table = Routes.parseNetstat("Destination Gateway Flags Netif\ndefault 192.168.1.1 UGSc en7")
+                routes.profiles = ["一廠有線", "二廠有線"].map {
+                    RouteProfile(name: $0, order: [], configs: [:], routes: [:], trigger: RouteTrigger(subnet: "192.168.1.0/24"))
+                }
+                precondition(catalog.candidates(network: routes.network, profiles: routes.profiles).count == 2)
+                precondition(catalog.current.id == a.id)
+                NotificationCenter.default.post(name: openSites, object: nil)
+                quality.loadDemo(demoSamples(), now: Date())
+            },
+            Scenario(id: "26b-sites-switched", title: "案場工作區：切換到二廠",
+                     expect: "二廠的 .21 顯示包裝線電表，清空一廠的已掃描清單與監測，沒有路由指令。") {
+                let catalog = SiteCatalog.shared
+                guard catalog.sites.contains(where: { $0.id == "qa-second" }) else { return }
+                let old = model.session(for: "qa-pending")
+                old.perform { try? await Task.sleep(for: .seconds(10)) }
+                catalog.activate("qa-second")
+                try? await Task.sleep(for: .milliseconds(350))
+                precondition(model.retired && !old.busy && quality.targets.isEmpty && routes.pending == nil)
+                quality.record(IPv4.parse("192.168.1.21")!, PingSample(t: Date(), rtt: 1))
+                precondition(quality.samples.isEmpty)
+                print("QA sites: old sessions cancelled, stale callback discarded")
+            },
+            Scenario(id: "26c-sites-restored", title: "案場工作區：回到一廠",
+                     expect: "原來的最愛與別名保留，沒有自動啟動掃描。") {
+                SiteCatalog.shared.activate(Site.legacyID)
             },
         ]
     }

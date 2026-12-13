@@ -30,14 +30,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 /// 我的最愛：key 為 `ScanHost.favoriteKey`（MAC，沒有才用 IP），存最後一次看到的主機資料到 UserDefaults
 enum Favorites {
-    static let key = "favorites"
-    static func load() -> [String: ScanHost] {
-        guard let d = UserDefaults.standard.data(forKey: key),
+    static func load(_ site: Site) -> [String: ScanHost] {
+        guard let d = UserDefaults.standard.data(forKey: site.key("favorites")),
               let list = try? JSONDecoder().decode([ScanHost].self, from: d) else { return [:] }
         return Dictionary(list.map { ($0.favoriteKey, $0) }, uniquingKeysWith: { a, _ in a })
     }
-    static func save(_ favs: [String: ScanHost]) {
-        UserDefaults.standard.set(try? JSONEncoder().encode(Array(favs.values)), forKey: key)
+    static func save(_ favs: [String: ScanHost], site: Site) {
+        UserDefaults.standard.set(try? JSONEncoder().encode(Array(favs.values)), forKey: site.key("favorites"))
     }
 }
 
@@ -84,15 +83,43 @@ enum SidebarItem: Hashable {
 
 /// 整個視窗共用的狀態：網段、掃描結果、我的最愛、每台主機的步驟
 @Observable @MainActor final class AppModel {
-    // 記住上次用的網段與 Port；第一次開啟才帶入目前的子網路
-    var range = UserDefaults.standard.string(forKey: "scanRange") ?? NetScan.localSubnet() ?? "192.168.1.1-254" {
-        didSet { UserDefaults.standard.set(range, forKey: "scanRange") }
+    let site: Site
+    let devices: DeviceDirectory
+    private(set) var retired = false
+    var range: String {
+        didSet { UserDefaults.standard.set(range, forKey: site.key("scanRange")) }
     }
-    var portsText = UserDefaults.standard.string(forKey: "scanPorts") ?? "" {
-        didSet { UserDefaults.standard.set(portsText, forKey: "scanPorts") }
+    var portsText: String {
+        didSet { UserDefaults.standard.set(portsText, forKey: site.key("scanPorts")) }
     }
     var hosts: [UInt32: ScanHost] = [:]
-    let devices = DeviceDirectory.shared
+
+    init(site: Site) {
+        self.site = site
+        devices = DeviceDirectory(siteID: site.id)
+        range = UserDefaults.standard.string(forKey: site.key("scanRange")) ?? NetScan.localSubnet() ?? "192.168.1.1-254"
+        portsText = UserDefaults.standard.string(forKey: site.key("scanPorts")) ?? ""
+        favorites = Favorites.load(site)
+        known = KnownDevices(keys: Set(UserDefaults.standard.stringArray(forKey: site.key("knownDevices")) ?? []))
+    }
+
+    func retire() {
+        retired = true
+        scanTask?.cancel()
+        wakeTask?.cancel()
+        for session in sessions.values {
+            session.stop()
+            session.snmp.invalidate()
+        }
+        sessions.removeAll()
+        deviceDraft = nil
+    }
+
+    func account(for key: String) -> String? {
+        guard !retired, let h = host(for: key) else { return nil }
+        return site.credentialAccount(for: key, observed: hosts[h.id])
+    }
+
     var deviceDraft: DeviceDraft?
 
     func displayName(_ host: ScanHost) -> String { devices[host].name(for: host) ?? host.ip }
@@ -103,10 +130,10 @@ enum SidebarItem: Hashable {
         }
     }
 
-    var favorites = Favorites.load() { didSet { Favorites.save(favorites) } }
+    var favorites: [String: ScanHost] { didSet { if !retired { Favorites.save(favorites, site: site) } } }
     /// 看過的裝置，用來標出第一次出現的主機
-    private var known = KnownDevices(keys: Set(UserDefaults.standard.stringArray(forKey: "knownDevices") ?? [])) {
-        didSet { UserDefaults.standard.set(Array(known.keys), forKey: "knownDevices") }
+    private var known: KnownDevices {
+        didSet { UserDefaults.standard.set(Array(known.keys), forKey: site.key("knownDevices")) }
     }
     /// 上一次完整掃描裡第一次出現的主機（favoriteKey）
     var newKeys: Set<String> = []
@@ -235,7 +262,7 @@ enum SidebarItem: Hashable {
     }
 
     private func scan(ips: [UInt32]) throws {
-        guard scanTask == nil else { return }
+        guard !retired, scanTask == nil else { return }
         let ports = try NetScan.parsePorts(portsText)
         error = nil
         arpUnavailable = false
@@ -245,6 +272,7 @@ enum SidebarItem: Hashable {
         hasScanned = true
         scanTask = Task {
             for await event in NetScan.scan(ips: ips, ports: ports) {
+                guard !retired, !Task.isCancelled else { break }
                 switch event {
                 case .host(let h): hosts[h.ipValue] = h; updateFavorite(h)
                 case .progress(let p, let s): progress = p; status = s
@@ -271,6 +299,7 @@ enum SidebarItem: Hashable {
         let start = Date()
         var found: ScanHost?
         for await event in NetScan.scan(ips: [h.ipValue], ports: ports) {
+            guard !retired, !Task.isCancelled else { return }
             if case .host(let n) = event { found = n; hosts[n.ipValue] = n; updateFavorite(n) }
         }
         if Task.isCancelled { s.portState = .failed(String(localized: "已停止")); return }
@@ -281,12 +310,18 @@ enum SidebarItem: Hashable {
     /// 執行主機頁目前選的工具；三個工具互相獨立
     func run(key: String) {
         let s = session(for: key)
-        guard let ip = host(for: key)?.ip else { return }
+        guard !retired, let ip = host(for: key)?.ip else { return }
         if s.step == .modbus && s.modbus.preview != nil { return }
+        if s.step == .snmp || s.step == .traffic, !s.snmp.canUse(account: account(for: key)) {
+            s.snmp.invalidate()
+            error = String(localized: "設備身分未確認，暫不讀寫鑰匙圈。")
+            return
+        }
         s.perform { [self] in
+            guard !retired, !Task.isCancelled else { return }
             switch s.step {
             case .ports: await rescan(key: key, session: s)
-            case .snmp: await s.snmp.run(ip: ip, account: key)
+            case .snmp: await s.snmp.run(ip: ip, account: account(for: key))
             case .modbus: s.modbus.polling ? await s.modbus.poll(ip: ip) : await s.modbus.read(ip: ip)
             case .trace: await s.trace.run(ip: ip)
             case .traffic: await s.traffic.run(ip: ip, creds: s.snmp.creds)
@@ -300,7 +335,9 @@ func elapsed(since start: Date) -> String {
 }
 
 struct ContentView: View {
-    @State private var model = AppModel()
+    @State private var model = AppModel(site: SiteCatalog.shared.current)
+    private let catalog = SiteCatalog.shared
+    @State private var showingSites = false
     @State private var selection: SidebarItem? = .all
     @State private var search = ""
     @State private var showInspector = true
@@ -319,7 +356,22 @@ struct ContentView: View {
             SidebarView(model: model, quality: quality, selection: $selection, search: search)
                 .navigationSplitViewColumnWidth(min: 250, ideal: 250, max: 340)   // 最小＝預設寬：開設定欄時不會從左側邊欄借寬度（借了會先縮再彈回）
         } detail: {
-            detail
+            VStack(spacing: 0) {
+                if selection == .all {
+                    let matches = catalog.candidates(network: routes.network, profiles: routes.profiles)
+                    if matches.contains(where: { $0.id != model.site.id }) {
+                        HStack {
+                            Image(systemName: "arrow.triangle.branch").foregroundStyle(Theme.accent)
+                            Text("符合目前網路的案場：\(matches.count)")
+                            Spacer()
+                            Button("查看候選案場") { showingSites = true }
+                        }
+                        .padding(.horizontal, 20).padding(.vertical, 8)
+                        Divider()
+                    }
+                }
+                detail.id(model.site.id)
+            }
         }
         // 設定欄掛在整個視窗（與左側邊欄、內容並列），不放在內容區裡：
         // 放在內容區時，打開設定欄要跟左側邊欄借寬度，左側會先被擠窄再彈回
@@ -330,6 +382,28 @@ struct ContentView: View {
         .onChange(of: inspectorShown) { if pageHasInspector { showInspector = inspectorShown } }
         .searchable(text: $search, placement: .toolbar, prompt: searchPrompt)
         .toolbar { mainAction }
+        .overlay(alignment: .topTrailing) {
+            if showingSites {
+                ZStack(alignment: .topTrailing) {
+                    Color.clear.contentShape(Rectangle()).onTapGesture { showingSites = false }
+                    SiteSwitcher(catalog: catalog, routes: routes, model: model, presented: $showingSites)
+                        .padding(.top, 6).padding(.trailing, 18)
+                }
+            }
+        }
+        .onChange(of: catalog.current.profile) { routes.profile = catalog.current.profile }
+        .onChange(of: catalog.currentID) {
+            model.retire()
+            quality.stopMonitoring()
+            selection = .all
+            search = ""
+            focus = nil
+            connecting = false
+            quality = QualityModel()
+            model = AppModel(site: catalog.current)
+            routes.profile = catalog.current.profile
+            showingSites = false
+        }
         .navigationTitle(title)
         .navigationSubtitle(subtitle)
         .frame(minWidth: 1000, minHeight: 600)
@@ -346,10 +420,12 @@ struct ContentView: View {
                 selection = .routes
                 Task { await routes.confirm(profileNamed: name) }
             }
+            routes.profile = catalog.current.profile
             routes.startWatching()
         }
         #endif
         #if QA
+        .onReceive(NotificationCenter.default.publisher(for: QARunner.openSites)) { _ in showingSites = true }
         .onChange(of: columns) { QARunner.sidebarChanges += 1 }
         .task { await QARunner.runIfRequested(model: model, routes: routes, quality: quality, selection: $selection, showInspector: $showInspector, connecting: $connecting) }
         #endif
@@ -426,6 +502,19 @@ struct ContentView: View {
 
     /// 工具列的主要動作：我的最愛是「重掃最愛」；掃描網段在「所有主機」頁上方，主機頁的執行鈕在工具切換旁
     @ToolbarContentBuilder private var mainAction: some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) {
+            Button { showingSites.toggle() } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "building.2")
+                    Text(verbatim: catalog.current.name).lineLimit(1).frame(maxWidth: 140)
+                    if catalog.candidates(network: routes.network, profiles: routes.profiles).contains(where: { $0.id != catalog.currentID }) {
+                        Image(systemName: "exclamationmark.circle.fill").foregroundStyle(Theme.accent)
+                    }
+                    Image(systemName: "chevron.down").font(.caption)
+                }
+            }
+            .help("案場工作區")
+        }
         ToolbarItemGroup(placement: .primaryAction) {
             if model.scanTask != nil {
                 ProgressView(value: model.progress).frame(width: 90)
