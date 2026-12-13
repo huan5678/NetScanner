@@ -103,6 +103,15 @@ public enum Updates {
     /// 臨時簽章的要求只有 cdhash，每次打包都不同，不能拿來比對新版本
     public static func isStableRequirement(_ req: String) -> Bool { !req.hasPrefix("cdhash") }
 
+    // 只有由既有發行憑證簽署的過渡版可切換信任來源，正式版永不回頭接受舊憑證。
+    static let legacyRequirement = #"identifier "local.netscanner" and certificate leaf = H"d3c7560917590dc55f12149c0cca9e42a4f4754b""#
+    static let developerRequirement = #"identifier "local.netscanner" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "YR5U4S48F4""#
+
+    public static func updateRequirement(current: String, version: String) -> String {
+        if version == "0.13.1", current == legacyRequirement { return developerRequirement }
+        return current
+    }
+
     /// 目前這個 App 的簽章要求
     public static func designatedRequirement(of app: URL) async -> String? {
         let r = await run("/usr/bin/codesign", ["-d", "-r-", app.path])
@@ -111,7 +120,7 @@ public enum Updates {
 
     /// 新下載的 App 必須通過嚴格檢查，而且滿足目前 App 的簽章要求（同一張憑證、同一個 bundle id）
     public static func verify(_ app: URL, matches requirement: String) async throws {
-        let r = await run("/usr/bin/codesign", ["--verify", "--deep", "--strict", "-R=\(requirement)", app.path])
+        let r = await run("/usr/bin/codesign", ["--verify", "--deep", "--strict", "--all-architectures", "-R=\(requirement)", app.path])
         guard r.status == 0 else { throw UpdateError.verifyFailed(r.err.trimmingCharacters(in: .whitespacesAndNewlines)) }
     }
 

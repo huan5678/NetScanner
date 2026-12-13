@@ -78,15 +78,29 @@ open build/NetScanner.app
 1. `swift build -c release --arch …`
 2. 組出 `build/NetScanner.app`：放入執行檔、`Info.plist`、各語言的 `*.lproj`、`oui.txt`（若存在）
 3. 由 `Icon/icon-1024.png` 產生 `AppIcon.icns`
-4. 以 ad-hoc 簽章（`codesign --sign -`）
+4. 預設沿用本機可用的簽章身分，找不到時使用臨時簽章。正式發行須明確指定下列模式。
 5. 加了 `--zip` 時壓成 zip、加了 `--dmg` 時做成 DMG
 
-產生 Release 用的兩個壓縮檔：
+### 簽章轉換與 Apple 公證
+
+- 在含更新器修正的 v0.13 原始碼上，以 `./build-app.sh arm64 --bridge --zip` 及 `./build-app.sh x86_64 --bridge --zip` 製作 v0.13.1。這一版必須使用與 v0.13 完全相同的舊憑證，無法以 Developer ID 代替。缺少正確憑證時會停止。
+- 先讓過渡版成為最新版本，供舊版使用者更新。v0.13.1 只接受指定 Apple 團隊以 Developer ID Application 簽署的 NetScanner。待正式版取代過渡版後，仍在 v0.13 的使用者需手動安裝新版一次。
+- 在已整合簽章腳本的 v0.14 以上原始碼上，使用 `--developer-id` 可用 Hardened Runtime 與安全時間戳記簽章，不提交公證。用 `--notarize` 會另外把程式送交 Apple，等待核准並附加及驗證公證票證。兩者都不會自動發布 GitHub Release。
+
+首次使用時，在本機終端機執行下列指令，依安全提示輸入 Apple 專用密碼。僅需設定一次；若已有其他設定名稱，可用環境變數 `NOTARY_PROFILE` 選擇。不要將密碼加入命令列、專案或發行包。
 
 ```bash
-./build-app.sh arm64 --zip --dmg
-./build-app.sh x86_64 --zip --dmg
+xcrun notarytool store-credentials NetScanner --apple-id '你的 Apple 帳號' --team-id YR5U4S48F4
 ```
+
+準備公開發行時，依序建置兩種架構。App 通過公證並附上票證後才建立更新 ZIP。DMG 會另行簽章、公證並附加票證。只有全部步驟成功的檔案才可上傳。
+
+```bash
+./build-app.sh arm64 --notarize --zip --dmg
+./build-app.sh x86_64 --notarize --zip --dmg
+```
+
+若等待逾時，保留原檔和提交 ID。以 `scripts/notarize.sh build/NetScanner.app 提交ID` 續查原提交，成功後需從已附加票證的 App 重新封裝。DMG 續查時改傳原 DMG 路徑。不要用相同 ID 配對不同建置。
 
 App 沒有開 App Sandbox，因為需要執行 `arp`、`lsof` 與使用 ICMP socket。第一次掃描時 macOS 會詢問「區域網路」存取權限，請允許。
 
@@ -131,11 +145,7 @@ NETSCAN_MODBUS=192.168.1.50:502 swift test --filter liveModbus           # Modbu
 
 ### 打不開？
 
-Release 的 App 只有 ad-hoc 簽章、沒有經過 Apple 公證，第一次開啟會被 Gatekeeper 擋下。在 Finder 對 App 按右鍵 →「打開」，或在終端機執行：
-
-```bash
-xattr -dr com.apple.quarantine /Applications/NetScanner.app
-```
+v0.13 與更早的舊簽章版本未經 Apple 公證。若 macOS 無法驗證來源，請先核對官方 Release 與簽章，勿移除隔離標記。更換發行憑證時，系統可能重新詢問鑰匙圈與區域網路權限。
 
 ## 注意事項
 
