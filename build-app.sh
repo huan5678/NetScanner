@@ -1,7 +1,7 @@
 #!/bin/bash
 # 編譯並包成 build/NetScanner.app（未啟用 App Sandbox，才能執行 arp 與 ICMP socket）
 #
-# 用法：./build-app.sh [universal|arm64|x86_64] [--zip] [--dmg]
+# 用法：./build-app.sh [universal|arm64|x86_64] [--zip] [--dmg] [--bridge | --developer-id | --notarize]
 #   universal（預設）同時支援 Apple Silicon 與 Intel
 #   arm64            只給 Apple Silicon（M 系列）
 #   x86_64           只給 Intel Mac
@@ -16,8 +16,44 @@ case "$ARCH" in
   universal) ARCHS=(--arch arm64 --arch x86_64); LABEL=Universal ;;
   arm64) ARCHS=(--arch arm64); LABEL=AppleSilicon-M-arm64 ;;
   x86_64) ARCHS=(--arch x86_64); LABEL=Intel-x86_64 ;;
-  *) echo "用法：./build-app.sh [universal|arm64|x86_64] [--zip] [--dmg]" >&2; exit 1 ;;
+  *) echo "用法：./build-app.sh [universal|arm64|x86_64] [--zip] [--dmg] [--bridge | --developer-id | --notarize]" >&2; exit 1 ;;
 esac
+
+# 先驗證模式與憑證，避免發行包在簽章失敗後退回臨時簽章。
+MODE=local
+for opt in "${@:2}"; do
+  case "$opt" in
+    --zip|--dmg) ;;
+    --bridge|--developer-id|--notarize)
+      [ "$MODE" = local ] || { echo "只能選一種簽章模式" >&2; exit 1; }
+      MODE="$opt" ;;
+    *) echo "不認得的選項 $opt" >&2; exit 1 ;;
+  esac
+done
+VERSION=$(plutil -extract CFBundleShortVersionString raw Info.plist)
+IDENTITY="${SIGN_IDENTITY:-}"
+TEAM=YR5U4S48F4
+PROFILE="${NOTARY_PROFILE:-NetScanner}"
+if [ "$MODE" = local ] && [ -z "$IDENTITY" ]; then
+  for prefix in "Developer ID Application" "Apple Development" "NetScanner Local Signing"; do
+    # 用指紋而不是名稱：鑰匙圈裡有同名的舊憑證時，codesign 用名稱會分不清（ambiguous）
+    IDENTITY=$(security find-identity -v -p codesigning | awk -F'"' -v p="$prefix" 'index($2, p) == 1 { split($1, a, " "); print a[2]; exit }')
+    [ -n "$IDENTITY" ] && break
+  done
+fi
+if [ "$MODE" = --bridge ]; then
+  [ "$VERSION" = 0.13 ] || { echo "過渡版僅能從 0.13 建置" >&2; exit 1; }
+  VERSION=0.13.1
+  IDENTITY=D3C7560917590DC55F12149C0CCA9E42A4F4754B
+  security find-identity -v -p codesigning | grep -Fi "$IDENTITY" >/dev/null || { echo "缺少舊版憑證" >&2; exit 1; }
+elif [ "$MODE" = --developer-id ] || [ "$MODE" = --notarize ]; then
+  IDENTITY=$(security find-identity -v -p codesigning | awk -F'"' -v team="($TEAM)" '
+    $2 ~ /^Developer ID Application:/ && index($2, team) { split($1, fields, " "); print fields[2]; exit }')
+  [ "${#IDENTITY}" = 40 ] || { echo "找不到指定團隊的 Developer ID Application" >&2; exit 1; }
+  if [ "$MODE" = --notarize ]; then
+    xcrun notarytool history --keychain-profile "$PROFILE" --output-format json >/dev/null
+  fi
+fi
 
 swift build -c release "${ARCHS[@]}"
 APP=build/NetScanner.app
@@ -37,29 +73,25 @@ if [ -f Icon/icon-1024.png ]; then
   iconutil -c icns "$SET" -o "$APP/Contents/Resources/AppIcon.icns"
 fi
 if [ -f Resources/oui.txt ]; then cp Resources/oui.txt "$APP/Contents/Resources/"; else echo "提示：沒有 Resources/oui.txt，製造商欄會是空的（執行 ./fetch-oui.sh）"; fi
-# 簽章：有固定的簽章身分就用它（環境變數 SIGN_IDENTITY 可指定）。
-# 同一個身分簽出來的版本，macOS 會當成同一個 App，區域網路權限、鑰匙圈存取不用每次重新允許；
-# 沒有的話退回臨時簽章（ad-hoc），每次重新打包後可能要重新允許。scripts/make-signing-cert.sh 可建立本機用的簽章。
-IDENTITY="${SIGN_IDENTITY:-}"
-if [ -z "$IDENTITY" ]; then
-  for prefix in "Developer ID Application" "Apple Development" "NetScanner Local Signing"; do
-    # 用指紋而不是名稱：鑰匙圈裡有同名的舊憑證時，codesign 用名稱會分不清（ambiguous）
-    IDENTITY=$(security find-identity -v -p codesigning | awk -F'"' -v p="$prefix" 'index($2, p) == 1 { split($1, a, " "); print a[2]; exit }')
-    [ -n "$IDENTITY" ] && break
-  done
+if [ "$MODE" = --bridge ]; then
+  plutil -replace CFBundleShortVersionString -string "$VERSION" "$APP/Contents/Info.plist"
+  plutil -replace CFBundleVersion -string "15.1" "$APP/Contents/Info.plist"
 fi
-if [ -n "$IDENTITY" ]; then
-  codesign --force --sign "$IDENTITY" "$APP"
-  echo "簽章：$IDENTITY"
+if [ "$MODE" = --developer-id ] || [ "$MODE" = --notarize ]; then
+  codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP"
+  codesign --verify --deep --strict --all-architectures -R="identifier \"local.netscanner\" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"$TEAM\"" "$APP"
 else
-  codesign --force --sign - "$APP"
-  echo "提示：沒有固定的簽章身分，改用臨時簽章；重新打包後 macOS 可能要重新允許區域網路與鑰匙圈（執行 scripts/make-signing-cert.sh 可建立）"
+  codesign --force --sign "${IDENTITY:--}" "$APP"
+  codesign --verify --deep --strict --all-architectures "$APP"
 fi
-echo "完成：$APP（$(lipo -archs "$APP/Contents/MacOS/NetScanner")）"
+echo "完成：${APP}（$(lipo -archs "$APP/Contents/MacOS/NetScanner")）"
+if [ "$MODE" = --notarize ]; then
+  scripts/notarize.sh "$APP"
+fi
 
-VERSION=$(plutil -extract CFBundleShortVersionString raw Info.plist)
 for opt in "${@:2}"; do
   case "$opt" in
+    --bridge|--developer-id|--notarize) continue ;;
     --zip)
       ZIP="build/NetScanner-v$VERSION-$LABEL.zip"
       rm -f "$ZIP"
@@ -69,6 +101,7 @@ for opt in "${@:2}"; do
     --dmg)
       DMG="build/NetScanner-v$VERSION-$LABEL.dmg"
       VOL="NetScanner $VERSION"
+      [ ! -e "/Volumes/$VOL" ] || { echo "請先退出已掛載的 $VOL" >&2; exit 1; }
       # 背景圖（1x＋2x 合成 Retina TIFF），由 scripts/dmg-background.swift 產生；版面與下面的圖示位置一致
       BG=build/dmg/background.tiff
       if [ ! -f "$BG" ] || [ scripts/dmg-background.swift -nt "$BG" ]; then
@@ -84,7 +117,6 @@ for opt in "${@:2}"; do
       # 先做可寫入的映像，掛載後請 Finder 排好版面（寫進 .DS_Store），再壓縮成唯讀 DMG
       RW=build/dmg/rw.dmg
       rm -f "$RW" "$DMG"
-      [ -d "/Volumes/$VOL" ] && hdiutil detach -quiet "/Volumes/$VOL" || true
       hdiutil create -quiet -volname "$VOL" -srcfolder "$STAGE" -fs HFS+ -format UDRW -ov "$RW"
       rm -rf "$STAGE"
       DEV=$(hdiutil attach -readwrite -noverify -noautoopen "$RW" | awk '/Apple_HFS/ {print $1}')
@@ -113,6 +145,11 @@ OSA
       hdiutil detach -quiet "$DEV"
       hdiutil convert -quiet "$RW" -format UDZO -o "$DMG"
       rm -f "$RW"
+      if [ "$MODE" = --developer-id ] || [ "$MODE" = --notarize ]; then
+        codesign --force --timestamp --sign "$IDENTITY" "$DMG"
+        codesign --verify --strict "$DMG"
+        if [ "$MODE" = --notarize ]; then scripts/notarize.sh "$DMG"; fi
+      fi
       echo "磁碟映像：$DMG"
       ;;
     *) echo "不認得的選項：$opt" >&2; exit 1 ;;

@@ -70,7 +70,8 @@ import SwiftUI
             guard unzip.terminationStatus == 0,
                   let newApp = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
                     .first(where: { $0.pathExtension == "app" }) else { throw UpdateError.badResponse }
-            try await Updates.verify(newApp, matches: req)
+            let required = Updates.updateRequirement(current: req, version: Self.currentVersion)
+            try await Updates.verify(newApp, matches: required)
             let newVersion = Bundle(url: newApp)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
             guard Updates.isNewer(newVersion, than: Self.currentVersion) else { throw UpdateError.notNewer(newVersion) }
             try relaunch(replacing: app, with: newApp)

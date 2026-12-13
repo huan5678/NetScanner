@@ -66,3 +66,16 @@ import Testing
         .bullet("一鍵切換"),
     ])
 }
+
+@Test func signingTransitionIsOneWay() {
+    let old = Updates.legacyRequirement
+    let apple = Updates.developerRequirement
+    #expect(Updates.updateRequirement(current: old, version: "0.13.1") == apple)
+    #expect(Updates.updateRequirement(current: old, version: "0.13") == old)
+    #expect(Updates.updateRequirement(current: apple, version: "0.14") == apple)
+    let other = old.replacingOccurrences(of: "netscanner", with: "other")
+    #expect(Updates.updateRequirement(current: other, version: "0.13.1") == other)
+    #expect(!Updates.isStableRequirement(Updates.updateRequirement(current: "cdhash abc", version: "0.13.1")))
+    #expect(Updates.isNewer("0.13.1", than: "0.13"))
+    #expect(Updates.isNewer("0.14", than: "0.13.1"))
+}
