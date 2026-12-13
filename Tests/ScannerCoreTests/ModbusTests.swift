@@ -233,3 +233,58 @@ func liveModbus() throws {
     ModbusLabels.save([:], host: "AA:BB:CC:DD:EE:FF", unit: 1, table: .holdingRegisters, defaults: d)
     #expect(ModbusLabels.load(host: "AA:BB:CC:DD:EE:FF", unit: 1, table: .holdingRegisters, defaults: d).isEmpty)
 }
+
+@MainActor @Test func registerPreviewOrdersAndLegacyFormats() throws {
+    let regs: [UInt16] = [0xCC41, 0, 0x8001]
+    let p = try #require(RegisterPreview(registers: regs, start: 101))
+    #expect(p.comparisons.map(\.id) == ["ABCD", "BADC", "CDAB", "DCBA"])
+    #expect(p.comparisons.map(\.hex) == ["CC41 0000", "41CC 0000", "0000 CC41", "0000 41CC"])
+    #expect(p.comparisons[1].floating == "25.5")
+    #expect(p.comparisons[0].signed == "-868155392")
+    for swap in [false, true] {
+        let c = p.comparisons[swap ? 2 : 0]
+        for (format, value) in [(ModbusFormat.float32, c.floating), (.int32, c.signed), (.uint32, c.unsigned)] {
+            #expect(format.rows(regs, start: 101, wordSwap: swap).first?.value == value)
+        }
+    }
+    p.select(102)
+    #expect(p.raw == "0000 8001")
+    #expect(p.manualNumber == 103)
+    p.oneBased = false
+    #expect(p.manualNumber == 102 && p.address == 102)
+    p.select(103)
+    #expect(p.comparisons.isEmpty)
+    #expect((0..<16).filter { (p.word >> $0) & 1 == 1 } == [0, 15])
+    p.select(104)
+    #expect(p.address == 103 && p.registers == regs)
+}
+
+@MainActor @Test func registerPreviewWideBoundaries() throws {
+    let p = try #require(RegisterPreview(registers: [0x4039, 0x8000, 0, 0, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF], start: 65528))
+    p.wide = true
+    #expect(p.comparisons.map(\.id) == ["ABCDEFGH", "BADCFEHG", "GHEFCDAB", "HGFEDCBA"])
+    #expect(p.comparisons.map(\.hex) == ["4039 8000 0000 0000", "3940 0080 0000 0000", "0000 0000 8000 4039", "0000 0000 0080 3940"])
+    #expect(p.comparisons[0].floating == "25.5")
+    p.select(65532)
+    #expect(p.comparisons[0].signed == "-1")
+    #expect(p.comparisons[0].unsigned == String(UInt64.max))
+    p.select(65533)
+    #expect(p.comparisons.isEmpty && p.raw == "FFFF FFFF FFFF")
+    p.select(65535)
+    #expect(p.manualNumber == 65536)
+    #expect(RegisterPreview(registers: [], start: 0) == nil)
+    #expect(RegisterPreview(registers: [1, 2], start: 65535) == nil)
+    #expect(RegisterPreview(registers: [1], start: -1) == nil)
+}
+
+@MainActor @Test func registerPreviewKeepsTrendSample() throws {
+    var tr = ModbusTrend(addresses: [0, 1])
+    tr.record(Date(), regs: [0x8000, 0, 0, 0], rows: nil)
+    let p = try #require(RegisterPreview(registers: tr.reads[0].regs ?? [], start: 0))
+    tr.record(Date(), regs: [1, 2, 3, 4], rows: nil)
+    p.wide = true
+    #expect(p.comparisons[0].signed == String(Int64.min))
+    p.select(1)
+    #expect(tr.reads[0].regs == [0x8000, 0, 0, 0])
+    #expect(tr.reads[1].regs == [1, 2, 3, 4])
+}

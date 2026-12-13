@@ -282,6 +282,7 @@ enum SidebarItem: Hashable {
     func run(key: String) {
         let s = session(for: key)
         guard let ip = host(for: key)?.ip else { return }
+        if s.step == .modbus && s.modbus.preview != nil { return }
         s.perform { [self] in
             switch s.step {
             case .ports: await rescan(key: key, session: s)
@@ -406,6 +407,7 @@ struct ContentView: View {
             page: page,
             scanning: model.scanTask != nil,
             hostBusy: session?.busy ?? false,
+            decoding: session?.modbus.preview != nil,
             editingDevice: host.map { model.deviceDraft?.matches($0) == true } ?? false,
             hasHosts: !model.hosts.isEmpty,
             hasFavorites: !model.favorites.isEmpty,

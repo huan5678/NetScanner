@@ -86,7 +86,9 @@ enum StepState: Equatable {
         }
     }
 
-    var step = Step.ports
+    var step = Step.ports {
+        didSet { if step != .modbus { modbus.preview = nil } }
+    }
     var portsText = ""          // 只改這台時才填；留白用「所有主機」頁的設定
     var portState = StepState.idle
     var editingSNMP = false     // SNMP 連線設定視窗是否開著
@@ -218,6 +220,31 @@ struct WalkRow: Identifiable {
     var rows: [ModbusFormat.Row] = []
     private var lastRegs: [UInt16] = []
     private var lastStart = 0
+    var preview: RegisterPreview?
+    var canPreview: Bool { !lastTable.isBits && !lastRegs.isEmpty }
+
+    func openPreview() {
+        guard canPreview else { return }
+        let selected = trend.flatMap { t in
+            trendSelected.flatMap { t.addresses.indices.contains($0) ? t.addresses[$0] : nil }
+        } ?? labelAddress
+        preview = RegisterPreview(registers: lastRegs, start: lastStart, selected: selected)
+    }
+
+    #if QA
+    func previewDemo(address: Int, wide: Bool) {
+        lastRegs = [0x42F6, 0xCC41, 0, 0x8001, 0x4039, 0x8000, 0, 0, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF]
+        lastStart = 100
+        start = lastStart
+        count = lastRegs.count
+        labels = [101: ModbusLabel(name: "溫度"), 103: ModbusLabel(name: "狀態字"), 104: ModbusLabel(name: "累計量")]
+        labelAddress = address
+        reformat()
+        openPreview()
+        preview?.wide = wide
+    }
+    #endif
+
     private(set) var lastTable = ModbusTable.holdingRegisters
     // 多筆寫入
     var writeTarget = WriteTarget.holding
@@ -296,6 +323,8 @@ struct WalkRow: Identifiable {
             let c = try client(ip), table = table, unit = unit, start = start, count = count
             let fmt = table.isBits ? ModbusFormat.uint16 : format, swap = wordSwap
             var tr = ModbusTrend(addresses: fmt.rows([UInt16](repeating: 0, count: count), start: start, wordSwap: swap).map(\.address))
+            lastRegs = []
+            rows = []
             trend = tr
             if trendSelected.map({ $0 >= tr.addresses.count }) ?? true { trendSelected = 0 }
             isPolling = true
@@ -443,6 +472,7 @@ struct HostPageView: View {
         VStack(alignment: .leading, spacing: 14) {
             let tail = "." + (h.ip.split(separator: ".").last.map(String.init) ?? "")
             let details = model.devices[h]
+            let decoding = s.step == .modbus && s.modbus.preview != nil
             let editing = model.deviceDraft?.matches(h) == true
             PageHeading(command: "open", title: details.name(for: h).map { "\(tail)  \($0)" } ?? h.ip,
                         detail: [h.ip, details.alias.isEmpty ? nil : h.name, h.mac, h.vendor].compactMap { $0 }.joined(separator: " · ")) {
@@ -452,6 +482,7 @@ struct HostPageView: View {
                     Label(editing ? LocalizedStringKey("取消") : "編輯設備資料", systemImage: editing ? "chevron.down" : "pencil")
                         .labelStyle(.iconOnly)
                 }
+                .disabled(decoding)
                 .help(editing ? LocalizedStringKey("取消") : "編輯設備資料")
                 let starred = model.favoriteKey(for: h) != nil
                 Button { model.toggleFavorite(h) } label: {
@@ -473,7 +504,7 @@ struct HostPageView: View {
 
             let summary = ([details.location, details.assetID] + details.tags.map { "#\($0)" } + [details.notes])
                 .filter { !$0.isEmpty }.joined(separator: " · ")
-            if !editing, !summary.isEmpty || details.webURL != nil {
+            if !editing, !decoding, !summary.isEmpty || details.webURL != nil {
                 HStack {
                     if !summary.isEmpty {
                         Text(verbatim: summary).lineLimit(1).help(summary).textSelection(.enabled)
@@ -503,7 +534,7 @@ struct HostPageView: View {
                 if s.busy {
                     Button(s.modbus.isPolling ? LocalizedStringKey("停止輪詢") : s.trace.isTracing ? "停止追蹤" : s.traffic.isMonitoring ? "停止監看" : "停止", systemImage: "stop.fill", action: s.stop)
                         .fixedSize()
-                } else if !editing {
+                } else if !editing && !decoding {
                     Button { model.run(key: key) } label: {
                         Label(s.step == .modbus && s.modbus.polling ? LocalizedStringKey("開始輪詢") : s.step.runTitle, systemImage: "play.fill")
                     }
@@ -514,10 +545,22 @@ struct HostPageView: View {
             }
 
             // 狀態獨立一行：跟工具切換、執行鈕擠在同一列時，窄視窗會被截成「沒偵…執行」
-            ToolStatus(state: state(s), hint: hint(h, s))
-                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack {
+                if decoding {
+                    Text("唯讀預覽 · 固定在開啟時的最近成功讀值").font(.callout).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("結束比對") { s.modbus.preview = nil }
+                } else {
+                    ToolStatus(state: state(s), hint: hint(h, s))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if s.step == .modbus && !editing && s.modbus.canPreview {
+                        Button("解碼比對") { s.modbus.openPreview() }
+                            .disabled(s.busy && !s.modbus.isPolling)
+                    }
+                }
+            }
 
-            if case .failed(let message) = state(s) {
+            if !decoding, case .failed(let message) = state(s) {
                 Label(message, systemImage: "exclamationmark.triangle.fill")
                     .font(.callout)
                     .foregroundStyle(Theme.accent)
@@ -557,7 +600,9 @@ struct HostPageView: View {
             .stepFrame()
         case .snmp: SNMPResults(step: s.snmp, search: search, ip: h.ip)
         case .modbus:
-            if let trend = s.modbus.trend { ModbusTrendView(step: s.modbus, trend: trend) } else { ModbusResults(step: s.modbus, search: search) }
+            if let preview = s.modbus.preview { RegisterPreviewView(preview: preview, labels: s.modbus.labels, search: search) }
+            else if let trend = s.modbus.trend { ModbusTrendView(step: s.modbus, trend: trend) }
+            else { ModbusResults(step: s.modbus, search: search) }
         case .trace: TraceResults(step: s.trace)
         case .traffic: TrafficResults(step: s.traffic)
         }
@@ -888,7 +933,10 @@ struct StepInspector: View {
             switch session.step {
             case .ports: portsForm
             case .snmp: snmpForm
-            case .modbus: modbusForm
+            case .modbus:
+                if let preview = session.modbus.preview {
+                    RegisterPreviewInspector(preview: preview, step: session.modbus)
+                } else { modbusForm }
             case .trace: TraceForm(step: session.trace, busy: session.busy)
             case .traffic: TrafficForm(step: session.traffic, snmp: session.snmp, busy: session.busy, editingSNMP: $editingSNMP)
             }

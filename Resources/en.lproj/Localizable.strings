@@ -642,3 +642,24 @@
 "搜尋名稱、位置、標籤或 IP" = "Search names, locations, tags or IPs";
 "清單中沒有這台主機，請先加入主機。" = "Add this host to the list first.";
 "scan 網段 · ports 22,80 · open .10 · note .21 · snmp .30 · modbus .21 · ping .40 · wake .20 · stop；其他文字會過濾列表" = "scan range · ports 22,80 · open .10 · note .21 · snmp .30 · modbus .21 · ping .40 · wake .20 · stop; any other text filters the list";
+
+/* v0.13 */
+"解碼比對" = "Compare formats";
+"結束比對" = "Close comparison";
+"唯讀預覽 · 固定在開啟時的最近成功讀值" = "Read-only · Last successful sample at opening";
+"上一個位址" = "Previous address";
+"下一個位址" = "Next address";
+"原始 Hex" = "Raw hex";
+"手冊編號" = "Manual number";
+"位元數" = "Bit width";
+"最低位元在右側 ↓" = "Least significant bit on the right ↓";
+"排列" = "Order";
+"解碼用 Hex" = "Ordered hex";
+"缺值，需要 %@ 個暫存器，目前剩 %@ 個。" = "Insufficient data. Need %@ registers, only %@ left.";
+"讀取結果" = "Read results";
+"0 起算" = "Zero-based";
+"1 起算" = "One-based";
+"只改變手冊編號的顯示，不會改變通訊位址。" = "Only the displayed manual number changes. The device address stays the same.";
+"排列規則" = "Byte order";
+"每個字母代表原始資料的一個 byte。由上到下依序為原順序、字內交換、反轉字序、全部反轉。" = "Each letter denotes one original byte. Rows show the original order, bytes swapped within each word, reversed word order, and all bytes reversed.";
+"快速對照" = "Jump to label";
