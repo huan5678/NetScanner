@@ -44,6 +44,14 @@ import SwiftUI
         monitor?.set(targets: targets)
     }
 
+    func stopMonitoring() {
+        paused = true
+        monitor?.stop()
+        monitor = nil
+        targets.removeAll()
+        samples.removeAll()
+    }
+
     func togglePause() {
         paused.toggle()
         if paused { monitor?.stop() } else { monitor?.start() }
@@ -52,7 +60,7 @@ import SwiftUI
     private func start() {
         guard !frozen else { return }
         if monitor == nil {
-            monitor = PingMonitor(interval: interval) { ip, s in
+            monitor = PingMonitor(interval: interval) { [weak self] ip, s in
                 Task { @MainActor [weak self] in self?.record(ip, s) }
             }
         }

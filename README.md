@@ -8,6 +8,8 @@
 
 ## 功能
 
+- **案場工作區**：按搜尋欄旁的案場名稱，可以新增、改名或切換案場。預設案場沿用既有資料。每個案場分別保存掃描範圍、Port 偏好、最愛、已知設備、設備資料、Modbus 標籤與 SNMP 設定。切換會停止各視窗舊的監測與掃描，捨棄未儲存的設備編輯，回到新案場的主機清單。
+- **案場提示**：編輯案場時可以關聯本機路由設定檔。網卡與 gateway 條件符合時列出所有候選，按確認才切換。系統路由須另行套用。未核對到相符 MAC 時不自動讀寫 SNMP 鑰匙圈，舊版僅依 IP 保存的項目保留原處。
 - **網段掃描**：支援 `192.168.0.5`、`192.168.0.90-110`、`10.0.0.1-10.0.0.50`、`192.168.0.0/24`，可用逗號、空白或換行一次輸入多段（單次上限 65,536 個位址）。
 - **找出在線主機**：ICMP ping（不需 root）＋ 常用 port 的 TCP 探測；有回 ARP 的主機即使擋 ping 也會列出。
 - **主機資訊**：名稱（DNS／mDNS 反查）、MAC 位址、製造商（IEEE OUI 對照表），隨機（私有）MAC 會特別標示。
@@ -168,6 +170,7 @@ Sources/ScannerCore/     掃描核心（無 UI，可單元測試）
   NetScan.swift          網段解析、ping、TCP 探測、ARP、DNS、掃描流程
   LocalSockets.swift     lsof 解析、結束程式
   Models.swift           資料結構、廠商查詢
+  Sites.swift            案場識別、資料隔離及候選比對
   DeviceDetails.swift    本機設備註記、設備識別與搜尋
   UDPProbe.swift         UDP 探測（DNS、NTP、NetBIOS、SNMP、SSDP、mDNS）
   BER.swift              ASN.1 BER 編碼／解碼、OID

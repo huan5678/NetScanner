@@ -130,24 +130,46 @@ struct WalkRow: Identifiable {
     var state = StepState.idle
     private(set) var savedInKeychain = false
     @ObservationIgnored private var loadedAccount: String?
+    #if QA
+    @ObservationIgnored private let store = CredentialStore(service: "local.netscanner.qa.snmp")
+    #else
     @ObservationIgnored private let store = CredentialStore()
+    #endif
+
+    func canUse(account: String?) -> Bool { loadedAccount == nil || loadedAccount == account }
+
+    func invalidate() {
+        loadedAccount = nil
+        creds = SNMPCredentials()
+        savedInKeychain = false
+    }
 
     /// 第一次打開這台時從 Keychain 帶入設定。
     /// 在背景讀：重新編譯後 macOS 會跳出鑰匙圈存取詢問，在主執行緒讀會讓整個視窗卡到使用者回應為止。
-    func load(account: String) async {
+    func load(account: String?) async {
         guard loadedAccount != account else { return }
+        if loadedAccount != nil {
+            creds = SNMPCredentials()
+            savedInKeychain = false
+        }
         loadedAccount = account
+        guard let account else { return }
         let store = store
         let saved = await Task.detached { store.load(SNMPCredentials.self, account: account) }.value
         // 讀取期間使用者已經手動改過設定就不覆蓋
+        guard loadedAccount == account else { return }
+        if Task.isCancelled { loadedAccount = nil; return }
         if let saved, creds == SNMPCredentials() {
             creds = saved
             savedInKeychain = true
         }
     }
 
-    func forget(account: String) {
-        store.delete(account: account)
+    func forget(account: String?) {
+        guard let account else { return }
+        loadedAccount = nil
+        let store = store
+        Task.detached { store.delete(account: account) }
         creds = SNMPCredentials()
         savedInKeychain = false
     }
@@ -163,7 +185,7 @@ struct WalkRow: Identifiable {
         }
     }
 
-    func run(ip: String, account: String) async {
+    func run(ip: String, account: String?) async {
         guard let host = IPv4.parse(ip) else { state = .failed(String(localized: "主機必須是 IPv4 位址")); return }
         guard let root = OID(rootText) else { state = .failed(String(localized: "OID 格式不正確")); return }
         if creds.auth == nil { creds.priv = nil }
@@ -181,7 +203,7 @@ struct WalkRow: Identifiable {
             rows += buffer
             if Task.isCancelled { state = .failed(String(localized: "已停止")); return }
             state = .done(String(localized: "\(n) 筆 · \(elapsed(since: start))"))
-            if remember, n > 0 {
+            if remember, n > 0, let account, loadedAccount == account {
                 do {
                     // 在背景存：macOS 可能跳出鑰匙圈存取詢問，在主執行緒存會讓整個視窗卡到使用者回應
                     let store = store
@@ -440,13 +462,15 @@ struct HostPageView: View {
     var body: some View {
         if let h = model.host(for: key) {
             let s = model.session(for: key)
+            let account = model.account(for: key)
             page(h, s)
-                .task {
-                    if s.modbus.labelHost != key { s.modbus.labelHost = key; s.modbus.loadLabels() }
-                    await s.snmp.load(account: key)
+                .task(id: account) {
+                    let labelHost = model.site.key(h.favoriteKey)
+                    if s.modbus.labelHost != labelHost { s.modbus.labelHost = labelHost; s.modbus.loadLabels() }
+                    await s.snmp.load(account: account)
                 }
                 .sheet(isPresented: Binding(get: { s.editingSNMP }, set: { s.editingSNMP = $0 })) {
-                    SNMPSettingsSheet(step: s.snmp, hostName: model.displayName(h)) { s.snmp.forget(account: key) }
+                    SNMPSettingsSheet(step: s.snmp, hostName: model.displayName(h), verified: account != nil) { s.snmp.forget(account: account) }
                 }
                 .alert("確定要寫入嗎？",
                        isPresented: Binding(get: { s.modbus.pendingWrite != nil }, set: { if !$0 { s.modbus.pendingWrite = nil } }),
@@ -1145,6 +1169,7 @@ struct LabelEditor: View {
 struct SNMPSettingsSheet: View {
     let step: SNMPStep
     let hostName: String
+    let verified: Bool
     let forget: () -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var draft = SNMPCredentials()
@@ -1212,14 +1237,18 @@ struct SNMPSettingsSheet: View {
                     }
                 }
                 Section {
-                    Toggle("存進鑰匙圈（下次開這台自動帶入）", isOn: $remember)
+                    if verified {
+                        Toggle("存進鑰匙圈（下次開這台自動帶入）", isOn: $remember)
+                    } else {
+                        Text("設備身分未確認，暫不讀寫鑰匙圈。")
+                    }
                 }
             }
             .formStyle(.grouped)
             .textFieldStyle(InputFieldStyle())
 
             HStack {
-                Button("忘記這台的設定", role: .destructive) { confirmForget = true }
+                Button("忘記這台的設定", role: .destructive) { confirmForget = true }.disabled(!verified)
                 Spacer()
                 if let problem { Text(problem).font(.callout).foregroundStyle(Theme.accent) }
                 Button("取消", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
