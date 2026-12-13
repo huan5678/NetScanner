@@ -68,8 +68,140 @@ func trafficAgainstRealAgent() throws {
     let wide = Traffic.supportsWide(c, version: .v2c, index: lo0.index)
     let first = try Traffic.readCounters(c, indexes: ifs.map(\.index), wide: wide)
     #expect(first[lo0.index] != nil)
+    let reading = try Traffic.sample(c, indexes: [lo0.index], wide: wide)
+    #expect(reading.uptime != nil)
+    #expect(reading.health[lo0.index]?.state == .up)
+    #expect(try PanelPort.load(c, interfaces: [lo0]).isEmpty)
     // v1 沒有 64 位元計數器，改讀 32 位元的
     let v1 = try SNMPClient(host: agent.lo, credentials: agent.creds { $0.version = .v1 })
+    #expect(try Traffic.sample(v1, indexes: [lo0.index], wide: false).health[lo0.index]?.state == .up)
     #expect(!Traffic.supportsWide(v1, version: .v1, index: lo0.index))
     #expect(try Traffic.readCounters(v1, indexes: [lo0.index], wide: false)[lo0.index] != nil)
+}
+
+private func sample(_ t: Int, rx: UInt64 = 100, err: UInt64? = 100, admin: UInt64 = 1, oper: UInt64 = 1,
+                    boot: UInt32 = 500, mark: UInt32 = 1, wide: Bool = true) -> Traffic.Reading {
+    var h = InterfaceHealth(admin: admin, oper: oper, discontinuity: mark, values: [.outErrors: 0, .inDiscards: 0, .outDiscards: 0])
+    h.values[.inErrors] = err
+    return .init(t: Date(timeIntervalSince1970: Double(t)), counters: [9: .init(rx, 0)], wide: wide,
+                 uptime: boot, health: [9: h])
+}
+
+@Test func trafficHealthWindowAndMissingData() {
+    var h = TrafficHistory()
+    h.record(sample(0))
+    #expect(h.health.totals[9] == nil)
+    h.record(sample(5, err: 106))
+    #expect(h.health.totals[9]?[.inErrors] == 6)
+    #expect(h.health.sum(9, .inDiscards, .outDiscards) == 0)
+    #expect(h.health.needsAttention(9))
+    h.record(sample(300, err: 106))
+    #expect(h.health.totals[9]?[.inErrors] == 6)
+    h.record(sample(305, err: 106))
+    #expect(h.health.totals[9]?[.inErrors] == 0)
+    #expect(!h.health.needsAttention(9))
+    h.record(sample(310, rx: 300, err: nil))
+    #expect(h.health.sum(9, .inErrors, .outErrors) == nil)
+    #expect(h.latest(9)?.inBps == 320)
+    h.record(nil, at: Date(timeIntervalSince1970: 315))
+    #expect(h.health.current[9]?.state == .failed)
+    #expect(h.latest(9) == nil)
+    #expect(h.health.events.last?.kind == .failed)
+}
+
+@Test func trafficHealthResetsRateAndIncrements() {
+    for next in [sample(5, rx: 1, err: 1, wide: false), sample(5, rx: 9999, err: 120, boot: 2),
+                 sample(5, rx: 1000, err: 140, mark: 5), sample(5, rx: 0, err: 100, wide: false)] {
+        var h = TrafficHistory()
+        h.record(sample(0, wide: next.wide))
+        h.record(next)
+        #expect(h.latest(9)?.inBps == nil)
+        #expect(h.health.totals[9] == nil)
+        #expect(h.health.events.map(\.kind) == [.reset])
+        h.record(.init(t: Date(timeIntervalSince1970: 10), counters: next.counters, wide: next.wide,
+                       uptime: next.uptime, health: next.health))
+        #expect(h.latest(9)?.inBps == 0)
+        #expect(h.health.totals[9]?[.inErrors] == 0)
+    }
+}
+
+@Test func trafficHealthTransitions() {
+    var h = TrafficHistory()
+    h.record(sample(0))
+    h.record(sample(5, oper: 2))
+    #expect(h.health.needsAttention(9))
+    h.record(sample(10, oper: 2))
+    h.record(sample(15))
+    #expect(h.health.events.map(\.kind) == [.down, .recovered])
+    #expect(h.health.needsAttention(9))
+    h.record(sample(20, admin: 2, oper: 2))
+    #expect(!h.health.needsAttention(9))
+    #expect(h.health.events.map(\.kind) == [.down, .recovered, .disabled])
+    h.record(sample(325))
+    #expect(h.health.events.isEmpty)
+    #expect(InterfaceHealth(admin: nil, oper: 2).state == .unknown)
+}
+
+private func port(_ index: UInt32, _ name: String) -> NetInterface {
+    NetInterface(index: index, name: name, up: true, speedMbps: 1000)
+}
+
+@Test func trafficPanelUsesOnlyReliableLabels() {
+    let list = [port(10006, "Gi1/0/2"), port(2, "Gi2/0/2"), port(3, "Gi1/0/3.10"),
+                port(4, "Vlan4"), port(5, "Port-channel5"), port(6, "Loopback0"), port(7, "if7"),
+                port(8, "Gi1/0/8"), port(9, "GigabitEthernet1/0/8"), port(10, "Port 10"),
+                port(11, "eth11"), port(12, "SFP+1")]
+    let result = PanelPort.resolve(list, metadata: [
+        .init(oid: PanelPort.connector.appending(10), value: .integer(2)),
+        .init(oid: PanelPort.ifType.appending(11), value: .integer(135))
+    ])
+    #expect(result.map(\.index) == [10006, 2, 12])
+    #expect(result.first?.number == 2)
+    #expect(result.allSatisfy { !$0.mapped })
+    #expect(result.last?.optical == true)
+}
+
+@Test func trafficPanelUsesPhysicalMappingBeforeName() throws {
+    let list = [port(10006, "Gi1/0/40")]
+    let metadata: [SNMPVarBind] = [
+        .init(oid: PanelPort.mapping.appending(43, 0), value: .oid(PanelPort.ifIndex.appending(10006))),
+        .init(oid: PanelPort.entityClass.appending(43), value: .integer(10)),
+        .init(oid: PanelPort.entityName.appending(43), value: .octets(Array("Port 2".utf8)))
+    ]
+    let result = try #require(PanelPort.resolve(list, metadata: metadata).first)
+    #expect(result.number == 2 && result.index == 10006 && result.mapped)
+    #expect(PanelPort.resolve(list, metadata: Array(metadata.dropLast())).first?.number == 40)
+    #expect(PanelPort.resolve([port(2, "Vlan2")]).isEmpty)
+}
+
+@Test func trafficPanelCalibrationIsScopedAndStable() throws {
+    let suite = "panel.\(UUID())"
+    let d = try #require(UserDefaults(suiteName: suite))
+    defer { d.removePersistentDomain(forName: suite) }
+    for n in [8, 24, 48] {
+        let ports = PanelPort.resolve((1...n).map { port(UInt32(500 + $0), "Gi1/0/\($0)") })
+        var layout = PortLayout(count: n)
+        #expect(layout.banks(ports).flatMap { $0 }.count == n)
+        #expect(layout.banks(ports)[0][1].number == (n == 8 ? 2 : 3))
+        layout.across = true
+        #expect(layout.banks(ports)[0][1].number == 2)
+        layout.exchange(ports[0].id, ports[1].id)
+        PortLayout.save(layout, device: "A.mac", defaults: d)
+        #expect(PortLayout.load(device: "A.mac", defaults: d)?.banks(ports)[0][0].index == 502)
+        #expect(PortLayout.load(device: "B.mac", defaults: d) == nil)
+        #expect(layout.banks(Array(ports.dropFirst()))[0][0].index == 502)
+        PortLayout.save(nil, device: "A.mac", defaults: d)
+        #expect(PortLayout.load(device: "A.mac", defaults: d) == nil)
+    }
+}
+
+@Test func trafficCancelledPollStopsBeforeReading() async throws {
+    let host = try #require(IPv4.parse("127.0.0.1"))
+    let client = try SNMPClient(host: host, credentials: SNMPCredentials())
+    await Task {
+        withUnsafeCurrentTask { $0?.cancel() }
+        #expect(throws: CancellationError.self) { try Traffic.loadInterfaces(client) }
+        #expect(throws: CancellationError.self) { try PanelPort.load(client, interfaces: []) }
+        #expect(throws: CancellationError.self) { try Traffic.sample(client, indexes: [1], wide: true) }
+    }.value
 }

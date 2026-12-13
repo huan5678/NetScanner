@@ -71,6 +71,8 @@ Add the gateway, switch, and devices you want to track to **Favorites**, then op
 - **Connection Quality** samples every 1, 2, or 5 seconds, keeps the last 30 minutes, and exports CSV.
 - **Trace** compares latency and packet loss at each hop. If later hops and the destination respond normally, one silent hop alone does not establish an outage.
 - **Traffic** uses SNMP to show inbound and outbound rates, utilization, and the five-minute peak for each interface. Sample every 2, 5, 10, or 30 seconds and display rates in bps or Bytes/s.
+- **Port panel** shows ports mapped by the switch or inferred from unique interface names. Check the source in the inspector and use **Adjust layout** to match the chassis. Layouts are saved locally per site and device. Unmapped interfaces remain in **Table**.
+- **Needs attention** highlights link changes, read failures, errors and discards. Counts cover valid increments in the last five minutes. A dash means insufficient data. Event times indicate when NetScanner observed a change.
 
 ### A meter or PLC reading differs from the display
 
