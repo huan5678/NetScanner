@@ -1,0 +1,157 @@
+<p align="center"><img src="Icon/icon-1024.png" width="96" alt="NetScanner"></p>
+
+# NetScanner
+
+[繁體中文](README.md) · **English**　｜　[Download the latest release](https://github.com/huan5678/NetScanner/releases/latest) · [Report an issue](https://github.com/huan5678/NetScanner/issues/new)
+
+NetScanner is a native macOS LAN scanner for network administrators and field engineers. Keep separate device lists for each site, track connection drops, inspect switch traffic with SNMP, and compare Modbus TCP register values in one window.
+
+**macOS 14 or later** · Apple silicon and Intel · English, Traditional Chinese, Simplified Chinese, Japanese, Korean
+
+![The Sites menu shows two matching networks while the host list displays device names and locations for the current site](docs/screenshots/sites-en.jpg)
+
+*Both plants use 192.168.1.0/24. NetScanner lists the matching sites and lets you choose which device records to open. All screenshots use sample data.*
+
+## Download and update
+
+Open [GitHub Releases](https://github.com/huan5678/NetScanner/releases/latest) and expand **Assets**. To identify your Mac, choose the Apple menu → **About This Mac**.
+
+| Your Mac | Choose the file ending in |
+| --- | --- |
+| **Chip** shows an Apple M-series chip | `AppleSilicon-M-arm64.dmg` |
+| **Processor** shows Intel | `Intel-x86_64.dmg` |
+
+Open the DMG and drag **NetScanner** into **Applications**. You can also extract the ZIP for your Mac and move the app into **Applications**. The [v0.14 release](https://github.com/huan5678/NetScanner/releases/tag/v0.14) is signed with Developer ID and notarized by Apple.
+
+> **Upgrading from v0.13 or earlier?** The signing certificate has changed. Quit NetScanner and install the latest release manually once. From v0.13.1 or a later official release, choose **NetScanner → Check for Updates… → Update and Relaunch**.
+
+## First run
+
+1. **Check the site.** The toolbar shows the current site next to the search field. Start with the default site. It also holds your existing data after an upgrade.
+2. **Find a device.** In **All Hosts**, check the address range and press Return. Allow Local Network access if macOS prompts you. If you already know the device’s IPv4 address, press **⌘K** to open it directly.
+3. **Choose a tool.** Click the SNMP or Modbus count to filter the list. Double-click a row to open the host, or click the pencil at the end of the row to edit its details.
+
+Only use NetScanner on networks you own or have permission to maintain. To change the interface language, open **NetScanner → Settings…** (⌘,) and relaunch the app.
+
+## Field workflows
+
+### Two sites use the same IP address
+
+At Plant 1, `192.168.1.21` belongs to the Line 1 PLC. At Plant 2, it belongs to a power meter. Create a site for each plant in the toolbar. Each site keeps its own address range, port preferences, favorites, known devices, notes, and Modbus labels. Renaming a site preserves its records.
+
+Click the pencil or type `note .21` in the command bar. Enter an alias, location, asset ID, tags, management URL, and notes. You can then find the device by searching for “Line 1” or its asset ID. Clear the alias to show the original hostname again.
+
+**Save edits before switching.** Switching sites stops scans and monitoring in all windows and discards unsaved device edits. Linking a route profile helps NetScanner suggest a site. Applying changes to system routes requires separate confirmation.
+
+<details>
+<summary>Device editor and local storage</summary>
+
+![Editing the alias, location, asset ID, management URL, tags, and notes below the row for .21](docs/screenshots/device-editor-en.jpg)
+
+- Device notes stay on this Mac. Host list CSV exports exclude them. Management URLs must use HTTP or HTTPS without embedded credentials and open only when clicked. Keep passwords and tokens out of notes and URLs.
+- Within a site, notes follow a device to a new IP if its MAC address stays the same. Without a MAC address, notes are keyed by IP only. NetScanner does not automatically transfer them when a MAC address becomes available.
+- SNMP connection settings are scoped to a site and device. NetScanner accesses saved SNMP credentials in macOS Keychain only when the observed MAC matches the device. Legacy entries saved by IP alone remain in place.
+
+</details>
+
+### Find out which devices went offline together
+
+Add the gateway, switch, and devices you want to track to **Favorites**, then open **Connection Quality**. Compare the timeline strips to see whether packet loss occurred at the same time. Select a host to inspect latency, jitter, and packet loss.
+
+![Connection Quality compares six hosts, with an unstable core switch and an offline PLC-B](docs/screenshots/quality-en.jpg)
+
+- **Connection Quality** samples every 1, 2, or 5 seconds, keeps the last 30 minutes, and exports CSV.
+- **Trace** compares latency and packet loss at each hop. If later hops and the destination respond normally, one silent hop alone does not establish an outage.
+- **Traffic** uses SNMP to show inbound and outbound rates, utilization, and the five-minute peak for each interface. Sample every 2, 5, 10, or 30 seconds and display rates in bps or Bytes/s.
+
+### A meter or PLC reading differs from the display
+
+After reading Holding or Input Registers, click **Compare formats**. Select a starting address in the upper table to compare four byte orders below. In this sample, `CC41 0000` gives **25.5** as a Float32 in **BADC** order. Check the device manual and display to confirm the intended format.
+
+![Four interpretations of the raw data at address 101, with bits 15 through 0 shown below](docs/screenshots/decode-en.jpg)
+
+The comparison freezes the latest successful sample when you open it. It makes no additional connection or write. Switching between zero-based and one-based numbering changes only the displayed manual number. Any polling already in progress continues to record samples.
+
+> **Before writing, verify the device, Unit ID, table, and address.** Writing a coil or holding register can start or stop machinery. NetScanner requires two confirmations, then reads the value back. Writes are disabled during polling.
+
+<details>
+<summary>Modbus formats, trends, and scaling</summary>
+
+- Read coils, discrete inputs, holding registers, and input registers. Standard display formats include UInt16, Int16, Hex, UInt32, Int32, and Float32. You can also view device identification and check Unit IDs.
+- Compare 32-bit and 64-bit floating-point values, signed integers, and unsigned integers. Each letter represents one byte. The 32-bit orders are ABCD, BADC, CDAB, and DCBA. The 64-bit orders are ABCDEFGH, BADCFEHG, GHEFCDAB, and HGFEDCBA. Incomplete samples are never padded with zeros.
+- Address labels belong to a site, device, Unit ID, and table. Readings and charts use **raw value × scale + offset**. The comparison uses the raw data.
+- Poll every 250 ms, 500 ms, 1 second, or 5 seconds. Each address retains up to 10,000 samples. CSV exports include both raw and scaled values.
+
+</details>
+
+## Tools and shortcuts
+
+On a host page, use **⌘1–5** to select Port, SNMP, Modbus, Trace, or Traffic. **⌘Return** runs the selected tool. **⌥⌘I** toggles the inspector. Type the commands below in the **All Hosts** command bar.
+
+| Action | Command or shortcut |
+| --- | --- |
+| Open a host or edit its notes | `open .21`, `note .21` |
+| Monitor connection quality or inspect the route | `ping .21`, `trace .21` |
+| View a switch’s SNMP data or interface traffic | `snmp .2`, `traffic .2` |
+| Rescan, rescan favorites only, or stop the current task | ⌘R, ⇧⌘R, ⌘. |
+| Toggle a favorite or export the host list | ⌘D, ⇧⌘E |
+
+The shorthand `.21` uses the first three octets of the first IPv4 address in the current range. Use a full IP address when working across subnets. Commands such as `ping` and `traffic` start the tool immediately. Use `open` to inspect the host first.
+
+<details>
+<summary>Other tools and interpreting results</summary>
+
+- **LAN scans** accept individual IPv4 addresses, ranges, and CIDR blocks, including multiple ranges up to 65,536 addresses per scan. The first completed scan establishes a baseline. Later scans flag new devices. Stopped scans do not update the known-device list.
+- **MAC addresses and vendors** are generally visible only on a directly connected subnet. Routed networks and VPNs may lack these details. If all local MAC addresses are missing, check **System Settings → Privacy & Security → Local Network**.
+- **Port** supports custom TCP ports and displays service information. UDP checks cover DNS, NTP, NetBIOS, SNMP, SSDP, and mDNS. A missing response does not prove that a port is closed.
+- **SNMP Walk** supports v1, v2c, and v3. Set a starting OID, import vendor MIBs, filter results, and export CSV. SNMPv3 supports MD5, SHA-1, SHA-256, and SHA-512 authentication and DES or AES-128 encryption.
+- **Local Connections** shows listeners and connections owned by the current user. Ending a process targets only the selected PID and requires confirmation.
+- **Local Routes** saves service order, DHCP or manual IP settings, and persistent static routes. Review the proposed changes before macOS asks for administrator authorization.
+- **Wake-on-LAN** can wake an enabled device on the same LAN when its MAC is known. NetScanner checks for a response for about 60 seconds.
+
+</details>
+
+## Build from source
+
+Use macOS 14 or later with Xcode or Command Line Tools providing Swift 5.10 or later. For a ready-to-use app, [download a release](https://github.com/huan5678/NetScanner/releases/latest).
+
+```bash
+git clone https://github.com/huan5678/NetScanner.git
+cd NetScanner
+./fetch-oui.sh
+./build-app.sh
+open build/NetScanner.app
+```
+
+`fetch-oui.sh` downloads the IEEE vendor database to `Resources/oui.txt`. You can skip it if you do not need vendor names. The app runs without App Sandbox. The default build produces a Universal app and uses a local signing identity when available, falling back to ad hoc signing.
+
+<details>
+<summary>Development, tests, and translations</summary>
+
+- [ScannerCore](Sources/ScannerCore/) contains networking and protocol logic. [NetScanner](Sources/NetScanner/) contains the SwiftUI interface. See the [UI design guide (Traditional Chinese)](DESIGN.md) and [test suite](Tests/ScannerCoreTests/).
+- Run `swift test`. Tests use loopback connections, a local SNMP test agent, and a simulated Modbus server. The live network tests `liveUDP` and `liveModbus` are skipped by default. The [QA script](scripts/qa-run.sh) builds a separate app for screenshots.
+- Traditional Chinese is the development language. To add a language, copy the [English strings file](Resources/en.lproj/Localizable.strings), translate the values on the right, then update [Info.plist](Info.plist), [SettingsView.swift](Sources/NetScanner/SettingsView.swift), and the [translationsHaveSameKeys test](Tests/ScannerCoreTests/ScannerCoreTests.swift).
+
+</details>
+
+<details>
+<summary>Maintainers · Signing, notarization, and packaging</summary>
+
+The [build script](build-app.sh) accepts `universal`, `arm64`, or `x86_64`. Use `--zip` for the updater archive and `--dmg` for the drag-and-drop installer. `--developer-id` signs without submitting to Apple. The legacy `--bridge` option is only for building the v0.13.1 transition release from the [transition source tree](https://github.com/huan5678/NetScanner/tree/v0.13.1) with the updater fix.
+
+The build script checks the project’s Apple Team ID. For initial setup, run the following command and enter the app-specific password at the secure prompt. To use an existing Keychain profile, set `NOTARY_PROFILE` to its name. Keep passwords out of shell arguments, the repository, and release artifacts.
+
+```bash
+xcrun notarytool store-credentials NetScanner --apple-id 'your Apple Account email' --team-id YR5U4S48F4
+```
+
+The following commands submit the app and disk image to Apple. Run one architecture at a time.
+
+```bash
+./build-app.sh arm64 --notarize --zip --dmg
+./build-app.sh x86_64 --notarize --zip --dmg
+```
+
+The [notarization script](scripts/notarize.sh) attaches and validates tickets. If the wait times out, keep the original artifact and resume with `scripts/notarize.sh build/NetScanner.app SUBMISSION_ID`. For a DMG, substitute the original disk image path. Repackage the stapled app after acceptance. These scripts do not publish a GitHub Release.
+
+</details>
