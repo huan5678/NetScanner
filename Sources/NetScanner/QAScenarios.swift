@@ -147,6 +147,51 @@ import SwiftUI
             host.modbus.previewDemo(address: address, wide: wide)
         }
 
+        func panelDemo(_ count: Int, table: Bool = false) {
+            model.namingSnapshot = false
+            model.capture = nil
+            let size = count <= 8 ? NSSize(width: 1000, height: 600) : NSSize(width: 1340, height: 860)
+            deviceDemo(model, selection: selection, size: size, editing: false)
+            let key = model.hosts[IPv4.parse("192.168.1.2")!]!.favoriteKey
+            let host = model.session(for: key)
+            host.step = .traffic
+            selection.wrappedValue = .host(key)
+            showInspector.wrappedValue = true
+            var names = (0..<count).map { "Gi1/0/\($0 + 1)" }
+            if count > 8 { names += (1...4).map { (count == 48 ? "SFP+" : "SFP") + String($0) } }
+            names += ["Vlan1", "Loopback0", "Port-channel2"]
+            let list = names.enumerated().map { k, name in
+                NetInterface(index: UInt32(10003 + k * 3), name: name, up: true, speedMbps: k < count ? 1000 : 10000)
+            }
+            let start = Date().addingTimeInterval(-300)
+            var readings: [Traffic.Reading] = []
+            var totals = [UInt64](repeating: 0, count: list.count)
+            for i in 0...60 {
+                var counters: [UInt32: Traffic.Counters] = [:]
+                var health: [UInt32: InterfaceHealth] = [:]
+                for (k, item) in list.enumerated() {
+                    let n = k + 1
+                    let disabled = n > 15 && n <= count && n % 3 == 0
+                    let down = disabled || (n == 7 && i >= 55) || (n == 9 && (50..<58).contains(i))
+                    if !down && n != 3 { totals[k] += UInt64(180_000_000 + 90_000_000 * sin(Double(i + n) / 4)) }
+                    counters[item.index] = .init(totals[k], totals[k] / 3)
+                    health[item.index] = .init(admin: disabled ? 2 : 1, oper: down ? 2 : 1, discontinuity: 0,
+                        values: [.inErrors: n == 2 && i == 60 ? 106 : 100, .outErrors: 0,
+                                 .inDiscards: 0, .outDiscards: n == 4 && i >= 56 ? 12 : 0],
+                        failed: n == 12 && i == 60)
+                }
+                readings.append(.init(t: start.addingTimeInterval(Double(i * 5)), counters: counters, wide: true,
+                                      uptime: UInt32(10000 + i * 500), health: health))
+            }
+            let step = host.traffic
+            step.loadDemo(list, readings: readings)
+            step.panel = !table && !step.ports.isEmpty
+            step.selected = 10006
+            step.allEvents = true
+            if count == 48 { step.draft = step.layout }
+            if table { step.filter = .attention }
+        }
+
         return [
             Scenario(id: "01-empty", title: "第一次開啟",
                      expect: "掃描列在最上方；下面顯示「共 254 個位址、49 個 port」；引導說明在下方空白區域的正中央（垂直、水平都置中），提到 ⌘R 與區域網路權限。") {
@@ -677,6 +722,16 @@ import SwiftUI
                 model.savedSnapshot = nil
                 model.namingSnapshot = true
             },
+            Scenario(id: "28a-panel", title: "介面健康：28a-panel",
+                     expect: "24 埠與 SFP 分組，錯誤增加 6，另有 3 個邏輯介面") { panelDemo(24, table: false) },
+            Scenario(id: "28b-calibrate", title: "介面健康：28b-calibrate",
+                     expect: "48 埠與 SFP+，側欄可校正") { panelDemo(48, table: false) },
+            Scenario(id: "28c-panel-narrow", title: "介面健康：28c-panel-narrow",
+                     expect: "最小視窗可捲動查看 8 埠") { panelDemo(8, table: false) },
+            Scenario(id: "28d-attention", title: "介面健康：28d-attention",
+                     expect: "需注意表格列出中斷、異常與讀取失敗") { panelDemo(24, table: true) },
+            Scenario(id: "28e-unmapped", title: "介面健康：無法配對",
+                     expect: "只有邏輯介面，停用面板切換，窄視窗仍能查看表格。") { panelDemo(0) },
             Scenario(id: "26a-sites", title: "案場工作區：多個符合",
                      expect: "工具列顯示台中一廠，兩組設定檔符合相同網段，未自動切換。") {
                 model.namingSnapshot = false

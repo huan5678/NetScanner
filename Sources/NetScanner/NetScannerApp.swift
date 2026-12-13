@@ -362,7 +362,7 @@ enum SidebarItem: Hashable {
             case .snmp: await s.snmp.run(ip: ip, account: account(for: key))
             case .modbus: s.modbus.polling ? await s.modbus.poll(ip: ip) : await s.modbus.read(ip: ip)
             case .trace: await s.trace.run(ip: ip)
-            case .traffic: await s.traffic.run(ip: ip, creds: s.snmp.creds)
+            case .traffic: await s.traffic.run(ip: ip, creds: s.snmp.creds, deviceKey: site.key(key))
             }
         }
     }

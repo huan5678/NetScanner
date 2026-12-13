@@ -6,7 +6,85 @@ import SwiftUI
 
 @Observable @MainActor final class TrafficStep {
     var interval = 5.0
-    var onlyUp = true
+    enum Filter { case all, attention, up }
+    var filter = Filter.all
+    var panel = false
+    var byNumber = false
+    var ports: [PanelPort] = []
+    var savedLayout: PortLayout?
+    var draft: PortLayout?
+    var firstSlot: String?
+    var deviceKey: String?
+    var allEvents = false
+    var layout: PortLayout { draft ?? savedLayout ?? PortLayout(count: ports.count) }
+
+    func setPanel(_ ports: [PanelPort], key: String?) {
+        self.ports = ports
+        deviceKey = key
+        savedLayout = key.flatMap { PortLayout.load(device: $0) }
+        if let savedLayout, !savedLayout.applies(to: ports) { self.savedLayout = nil }
+        draft = nil
+        firstSlot = nil
+        allEvents = false
+        panel = !ports.isEmpty
+        selected = ports.first?.index
+        filter = .all
+    }
+
+    func saveLayout(_ value: PortLayout?) {
+        if let deviceKey { PortLayout.save(value, device: deviceKey) }
+        savedLayout = value
+        draft = nil
+        firstSlot = nil
+    }
+
+    func pick(_ port: PanelPort) {
+        selected = port.index
+        guard var edit = draft else { return }
+        let slot = edit.slot(for: port.id)
+        if let firstSlot {
+            edit.exchange(firstSlot, slot)
+            self.firstSlot = nil
+            draft = edit
+        } else { firstSlot = slot }
+    }
+
+    func status(_ i: NetInterface) -> InterfaceHealth.State {
+        if history.health.lastAttempt != history.health.lastSuccess { return .failed }
+        return history.health.current[i.index]?.state ?? (i.up ? .up : .unknown)
+    }
+
+    func attention(_ i: NetInterface) -> Bool {
+        status(i) == .failed || history.health.needsAttention(i.index)
+    }
+
+    func matches(_ i: NetInterface) -> Bool {
+        switch filter {
+        case .all: true
+        case .attention: attention(i)
+        case .up: status(i) == .up
+        }
+    }
+
+    func stateText(_ i: NetInterface) -> String {
+        switch status(i) {
+        case .disabled: return String(localized: "管理停用")
+        case .down: return String(localized: "中斷")
+        case .failed: return String(localized: "讀取失敗")
+        case .unknown: return String(localized: "未知")
+        case .up:
+            if let p = history.latest(i.index), p.inBps == 0 && p.outBps == 0 { return String(localized: "無流量") }
+            return String(localized: "上線")
+        }
+    }
+
+    // 取消監看時，背景工作在目前的阻塞式請求結束後就停止，不再取下一批。
+    private func background<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
+        try Task.checkCancellation()
+        let task = Task.detached(operation: work)
+        return try await withTaskCancellationHandler(operation: { try await task.value }, onCancel: { task.cancel() })
+    }
+
     var bytes = false                 // 單位：false = bps，true = Bytes/s
     var selected: UInt32?
     var state = StepState.idle
@@ -17,30 +95,33 @@ import SwiftUI
     static let span: TimeInterval = 300
 
     /// 先讀介面清單，再每隔 interval 讀一次計數器，直到被停止
-    func run(ip: String, creds: SNMPCredentials) async {
+    func run(ip: String, creds: SNMPCredentials, deviceKey: String?) async {
         guard let host = IPv4.parse(ip) else { state = .failed(String(localized: "主機必須是 IPv4 位址")); return }
         let started = Date()
         isMonitoring = true
         defer { isMonitoring = false }
         state = .progress(String(localized: "讀取介面清單…"))
         do {
-            let (client, list) = try await Task.detached {
+            let (client, list, mapping) = try await background {
                 let c = try SNMPClient(host: host, credentials: creds)
-                return (c, try Traffic.loadInterfaces(c))
-            }.value
+                let list = try Traffic.loadInterfaces(c)
+                return (c, list, try PanelPort.load(c, interfaces: list))
+            }
+            try Task.checkCancellation()
+            setPanel(mapping, key: deviceKey)
             guard !list.isEmpty else { state = .failed(String(localized: "這台設備沒有回應介面清單（IF-MIB）")); return }
             interfaces = list
             history = TrafficHistory()
             let probe = list.first { $0.up }?.index ?? list[0].index
             let version = creds.version
-            let wide = await Task.detached { Traffic.supportsWide(client, version: version, index: probe) }.value
+            let wide = try await background { Traffic.supportsWide(client, version: version, index: probe) }
             let indexes = list.map(\.index)
             state = .running
             while !Task.isCancelled {
                 let t = Date()
-                let counters = try? await Task.detached { try Traffic.readCounters(client, indexes: indexes, wide: wide) }.value
+                let reading = try? await background { try Traffic.sample(client, indexes: indexes, wide: wide) }
                 if Task.isCancelled { break }
-                history.record(counters.map { Traffic.Reading(t: t, counters: $0, wide: wide) })
+                history.record(reading)
                 if selected == nil || !interfaces.contains(where: { $0.index == selected }), let busiest = sorted().first {
                     selected = busiest.index
                 }
@@ -48,6 +129,8 @@ import SwiftUI
                 if left > 0 { try? await Task.sleep(for: .seconds(left)) }
             }
             state = .done(String(localized: "已停止監看 · 共 \(history.reads) 次 · 讀取失敗 \(history.failures) 次 · \(elapsed(since: started))"))
+        } catch is CancellationError {
+            state = .done(String(localized: "已停止"))
         } catch {
             state = .failed(error.localizedDescription)
         }
@@ -55,9 +138,10 @@ import SwiftUI
 
     /// 依目前流量排序；啟用中的在前
     func sorted() -> [NetInterface] {
-        let shown = onlyUp ? interfaces.filter(\.up) : interfaces
+        let shown = interfaces.filter(matches)
         return shown.sorted { a, b in
-            if a.up != b.up { return a.up }
+            if byNumber { return a.name.localizedStandardCompare(b.name) == .orderedAscending }
+            if (status(a) == .up) != (status(b) == .up) { return status(a) == .up }
             return total(a.index) > total(b.index)
         }
     }
@@ -73,6 +157,8 @@ import SwiftUI
         interfaces = list
         history = TrafficHistory()
         readings.forEach { history.record($0) }
+        setPanel(PanelPort.resolve(list), key: nil)
+        panel = false
         selected = list.first { $0.name == "Gi1/0/24" }?.index
         state = .done(String(localized: "已停止監看 · 共 \(history.reads) 次 · 讀取失敗 \(history.failures) 次 · 5:00"))
     }
@@ -103,73 +189,151 @@ struct TrafficResults: View {
     }
 
     private var content: some View {
-        let now = step.history.points.values.compactMap { $0.last?.t }.max() ?? Date()
+        let now = step.history.health.lastAttempt ?? Date()
         let since = now.addingTimeInterval(-TrafficStep.span)
-        let rows = step.sorted().map { i -> Row in
+        let mapped = Set(step.ports.map(\.index))
+        let list = step.sorted().filter { !step.panel || mapped.contains($0.index) }
+        let rows = list.map { i -> Row in
             let p = step.history.latest(i.index)
             let speed = i.speedMbps.map { $0 * 1_000_000 }
-            let use = speed.flatMap { s in p.map { max($0.inBps ?? 0, $0.outBps ?? 0) / s } }
+            let use = speed.flatMap { s in [p?.inBps, p?.outBps].compactMap { $0 }.max().map { $0 / s } }
             let peak = speed.flatMap { s in step.history.peak(i.index, since: since).map { $0 / s } }
             return Row(i: i, now: p, use: use, peakUse: peak, series: step.history.series(i.index, since: since))
         }
-        let up = step.interfaces.filter(\.up).count
-        let latest = step.interfaces.compactMap { step.history.latest($0.index) }
         let busiest = rows.compactMap { r in r.peakUse.map { (r, $0) } }.max { $0.1 < $1.1 }
         let sel = rows.first { $0.id == step.selected } ?? rows.first
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 28) {
-                stat("\(up)", "啟用中的介面", unit: "/\(step.interfaces.count)")
-                stat(latest.isEmpty ? "—" : step.text(latest.compactMap(\.inBps).reduce(0, +)), "全部進來")
-                stat(latest.isEmpty ? "—" : step.text(latest.compactMap(\.outBps).reduce(0, +)), "全部出去")
+        let counted = step.interfaces.filter { !step.panel || mapped.contains($0.index) }
+        let health = step.history.health
+        let rates = counted.compactMap { step.history.latest($0.index) }
+        let incoming = rates.compactMap(\.inBps)
+        let outgoing = rates.compactMap(\.outBps)
+        return VStack(alignment: .leading, spacing: 9) {
+            ViewThatFits(in: .horizontal) {
                 if let (r, peak) = busiest {
-                    stat("\(Int((peak * 100).rounded()))%", LocalizedStringKey("最高使用率 · \(r.i.name)"), attention: peak >= 0.8)
+                    HStack(alignment: .top, spacing: 16) {
+                        statusStats(counted)
+                        rateStats(incoming, outgoing)
+                        healthStats(counted)
+                        stat(Self.pct(peak), LocalizedStringKey("最高使用率 · \(r.i.name)"), attention: peak >= 0.8)
+                    }
+                }
+                HStack(alignment: .top, spacing: 20) {
+                    statusStats(counted)
+                    rateStats(incoming, outgoing)
+                    healthStats(counted)
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 16) { statusStats(counted); healthStats(counted) }
+                    HStack(spacing: 16) { rateStats(incoming, outgoing) }
                 }
             }
-            if latest.isEmpty {
+            if step.isMonitoring && step.history.reads < 2 {
                 Text("第一個速率要等第二次讀取才算得出來，約 \(Int(step.interval)) 秒後就有數字。")
                     .font(.callout).foregroundStyle(.secondary)
             }
-            if let sel { detail(sel, now: now) }
-            Table(rows, selection: $step.selected) {
-                TableColumn("介面") { r in
-                    Text(verbatim: r.i.name).font(Theme.mono(13, .bold)).foregroundStyle(r.i.up ? .primary : .secondary)
+            HStack {
+                Picker("顯示方式", selection: $step.panel) {
+                    Text("埠位面板").tag(true)
+                    Text("表格").tag(false)
+                }.pickerStyle(.segmented).labelsHidden().fixedSize().disabled(step.ports.isEmpty)
+                Spacer()
+                Picker("過濾", selection: $step.filter) {
+                    Text("全部").tag(TrafficStep.Filter.all)
+                    Text("需注意").tag(TrafficStep.Filter.attention)
+                    Text("上線").tag(TrafficStep.Filter.up)
+                }.pickerStyle(.segmented).labelsHidden().fixedSize()
+            }.disabled(step.draft != nil)
+            if step.panel {
+                ScrollView {
+                    PortPanelView(step: step, selected: sel?.id)
+                    if let sel { detail(sel, now: now) }
+                    InterfaceEventsView(step: step, selected: sel?.id)
                 }
-                .width(min: 64, ideal: 76, max: 100)
-                TableColumn("說明 · 速率") { r in
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(verbatim: r.i.alias.isEmpty ? "—" : r.i.alias).font(.caption)
-                            .foregroundStyle(r.i.alias.isEmpty ? .secondary : .primary)
-                        Text(verbatim: Self.speed(r.i.speedMbps) + (r.i.up ? "" : " · down")).font(Theme.mono(11)).foregroundStyle(.secondary)
-                    }
-                }
-                .width(min: 80, ideal: 100, max: 130)
-                TableColumn("進") { r in Text(step.text(r.now?.inBps)).font(Theme.mono(12, .bold)) }
-                    .width(min: 62, ideal: 70, max: 80)
-                TableColumn("出") { r in Text(step.text(r.now?.outBps)).font(Theme.mono(12)) }
-                    .width(min: 62, ideal: 70, max: 80)
-                TableColumn("使用率 · 最高") { r in
-                    HStack(spacing: 6) {
-                        GeometryReader { g in
-                            ZStack(alignment: .leading) {
-                                RoundedRectangle(cornerRadius: 2).fill(.quaternary)
-                                RoundedRectangle(cornerRadius: 2).fill((r.use ?? 0) >= 0.8 ? Theme.accent : Color.secondary.opacity(0.6))
-                                    .frame(width: g.size.width * min(1, r.use ?? 0))
-                            }
+            } else {
+                GeometryReader { space in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 8) {
+                            if let sel { detail(sel, now: now) }
+                            interfaceTable(rows, selected: sel?.id, now: now)
+                            InterfaceEventsView(step: step, selected: sel?.id)
                         }
-                        .frame(width: 40, height: 8)
-                        Text(verbatim: "\(Self.pct(r.use)) · \(Self.pct(r.peakUse))").font(Theme.mono(11))
-                            .foregroundStyle((r.peakUse ?? 0) >= 0.8 ? Theme.accent : .secondary)
+                        .frame(height: max(380, space.size.height))
                     }
                 }
-                .width(min: 110, ideal: 124, max: 140)
-                TableColumn("趨勢") { r in sparkline(r, selected: r.id == sel?.id, now: now) }
-                    .width(min: 50, ideal: 70)
             }
-            .alternatingRowBackgrounds(.disabled)
-            .frame(minHeight: 200)
-            Text(step.onlyUp ? LocalizedStringKey("只顯示啟用中的介面，依目前流量排序；點一列換上面的大圖。使用率超過 80% 用橙色。") : "依目前流量排序，down 的介面在最後；點一列換上面的大圖。使用率超過 80% 用橙色。")
-                .font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Text("最近 5 分鐘 · 僅含有效增量，— 表示資料不足")
+                Spacer()
+                if let date = health.lastSuccess {
+                    Text("最後讀取 \(date.formatted(date: .omitted, time: .standard))")
+                }
+            }.font(.caption).foregroundStyle(.secondary)
         }
+        .onChange(of: sel?.id, initial: true) { step.selected = sel?.id }
+    }
+
+    @ViewBuilder private func statusStats(_ counted: [NetInterface]) -> some View {
+        stat("\(counted.filter { step.status($0) == .up }.count)", "上線介面", unit: "/\(counted.count)")
+        stat("\(counted.filter(step.attention).count)", "需注意", attention: counted.contains(where: step.attention))
+    }
+
+    @ViewBuilder private func rateStats(_ incoming: [Double], _ outgoing: [Double]) -> some View {
+        stat(step.text(incoming.isEmpty ? nil : incoming.reduce(0, +)), "全部進來")
+        stat(step.text(outgoing.isEmpty ? nil : outgoing.reduce(0, +)), "全部出去")
+    }
+
+    @ViewBuilder private func healthStats(_ counted: [NetInterface]) -> some View {
+        stat(total(counted, .inErrors, .outErrors), "收發錯誤")
+        stat(total(counted, .inDiscards, .outDiscards), "丟棄封包")
+    }
+
+    private func total(_ list: [NetInterface], _ x: InterfaceMetric, _ y: InterfaceMetric) -> String {
+        let counts = list.compactMap { step.history.health.sum($0.index, x, y) }
+        return counts.isEmpty ? "—" : String(counts.reduce(0, +))
+    }
+
+    private func interfaceTable(_ rows: [Row], selected: UInt32?, now: Date) -> some View {
+        Table(rows, selection: $step.selected) {
+            TableColumn("介面") { r in
+                Text(verbatim: r.i.name).font(Theme.mono(13, .bold)).foregroundStyle(step.attention(r.i) ? Theme.accent : .primary)
+            }
+            .width(min: 64, ideal: 76, max: 100)
+            TableColumn("說明 · 速率") { r in
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(verbatim: r.i.alias.isEmpty ? "—" : r.i.alias).font(.caption)
+                        .foregroundStyle(r.i.alias.isEmpty ? .secondary : .primary)
+                    Text(verbatim: Self.speed(r.i.speedMbps) + " · " + step.stateText(r.i)).font(Theme.mono(11)).foregroundStyle(.secondary)
+                }
+            }
+            .width(min: 80, ideal: 100, max: 130)
+            TableColumn("進") { r in Text(step.text(r.now?.inBps)).font(Theme.mono(12, .bold)) }
+                .width(min: 62, ideal: 70, max: 80)
+            TableColumn("出") { r in Text(step.text(r.now?.outBps)).font(Theme.mono(12)) }
+                .width(min: 62, ideal: 70, max: 80)
+            TableColumn("使用率 · 最高") { r in
+                HStack(spacing: 6) {
+                    GeometryReader { g in
+                        ZStack(alignment: .leading) {
+                            RoundedRectangle(cornerRadius: 2).fill(.quaternary)
+                            RoundedRectangle(cornerRadius: 2).fill((r.use ?? 0) >= 0.8 ? Theme.accent : Color.secondary.opacity(0.6))
+                                .frame(width: g.size.width * min(1, r.use ?? 0))
+                        }
+                    }
+                    .frame(width: 40, height: 8)
+                    Text(verbatim: "\(Self.pct(r.use)) · \(Self.pct(r.peakUse))").font(Theme.mono(11))
+                        .foregroundStyle((r.peakUse ?? 0) >= 0.8 ? Theme.accent : .secondary)
+                }
+            }
+            .width(min: 110, ideal: 124, max: 140)
+            TableColumn("錯誤") { r in Text(verbatim: step.history.health.sum(r.id, .inErrors, .outErrors).map(String.init) ?? "—") }.width(46)
+            TableColumn("丟棄") { r in Text(verbatim: step.history.health.sum(r.id, .inDiscards, .outDiscards).map(String.init) ?? "—") }.width(46)
+            TableColumn("趨勢") { r in sparkline(r, selected: r.id == selected, now: now) }
+                .width(min: 50, ideal: 70)
+        }
+        // 更換設備介面清單時，舊表格的選取列可能已對應到不同的介面。
+        .id(step.interfaces.map(\.index))
+        .alternatingRowBackgrounds(.disabled)
+        .frame(minHeight: 88)
     }
 
     private func detail(_ r: Row, now: Date) -> some View {
@@ -222,7 +386,7 @@ struct TrafficResults: View {
                     AxisValueLabel { if let d = v.as(Double.self) { Text(verbatim: Traffic.format(d / k, bytes: step.bytes)).font(Theme.mono(10)) } }
                 }
             }
-            .frame(height: 140)
+            .frame(height: step.panel ? 108 : 80)
             .accessibilityLabel("\(r.i.name) 最近 5 分鐘的進出流量")
         }
     }
@@ -286,7 +450,7 @@ struct TrafficForm: View {
             }
             .pickerStyle(.segmented)
             .disabled(busy)
-            Toggle("只顯示啟用中的介面", isOn: $step.onlyUp)
+            Toggle("依介面名稱排序", isOn: $step.byNumber).disabled(step.panel)
             Picker("單位", selection: $step.bytes) {
                 Text(verbatim: "bps").tag(false)
                 Text(verbatim: "Bytes/s").tag(true)
@@ -299,6 +463,7 @@ struct TrafficForm: View {
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.leading)
         }
+        PortPanelSettings(step: step)
         Section {
             LabeledContent("版本", value: snmp.summary)
             LabeledContent(String("Port"), value: String(snmp.creds.port))

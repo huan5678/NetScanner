@@ -59,7 +59,7 @@ run zh-Hant "" "${QA_ONLY:-}"
 # 英文介面另外跑：QA_EN=1 scripts/qa-run.sh
 if [ -n "${QA_EN:-}" ]; then
   defaults delete local.netscanner.qa >/dev/null 2>&1 || true
-  run en "en-" "03b-cidr-host-bits,04-scanning,05-results,05b-new-devices,06-host-ports,10-snmp-sheet-v3,11-modbus,13b-snmp-large,13c-mib,13d-connect-sheet,13e-manual-host,14-favorites,15-local,16-routes,16b-route-profiles,16c-route-profile-confirm,16d-route-auto,18-wake,19a-quality-empty,19b-quality,19c-quality-narrow,20a-modbus-poll,20b-modbus-trend,21a-modbus-labels,21b-modbus-labels-read,22a-trace-live,22b-trace-demo,23a-traffic-live,23b-traffic-demo,24a-device-list,24b-device-editor,24c-device-narrow,24d-device-host,24e-device-host-editor,25a-decode,25b-decode-wide,25c-decode-narrow,25d-decode-end,27a-snapshots,27b-history,27c-snapshots-narrow,27d-snapshot-partial,27e-snapshot-save,26a-sites,26b-sites-switched,26c-sites-restored"
+  run en "en-" "03b-cidr-host-bits,04-scanning,05-results,05b-new-devices,06-host-ports,10-snmp-sheet-v3,11-modbus,13b-snmp-large,13c-mib,13d-connect-sheet,13e-manual-host,14-favorites,15-local,16-routes,16b-route-profiles,16c-route-profile-confirm,16d-route-auto,18-wake,19a-quality-empty,19b-quality,19c-quality-narrow,20a-modbus-poll,20b-modbus-trend,21a-modbus-labels,21b-modbus-labels-read,22a-trace-live,22b-trace-demo,23a-traffic-live,23b-traffic-demo,24a-device-list,24b-device-editor,24c-device-narrow,24d-device-host,24e-device-host-editor,25a-decode,25b-decode-wide,25c-decode-narrow,25d-decode-end,27a-snapshots,27b-history,27c-snapshots-narrow,27d-snapshot-partial,27e-snapshot-save,28a-panel,28b-calibrate,28c-panel-narrow,28d-attention,28e-unmapped,26a-sites,26b-sites-switched,26c-sites-restored"
 fi
 
 # 審查頁用的縮小版（寬 1600 的 JPEG）與 manifest

@@ -43,7 +43,16 @@ public enum Traffic {
         public let t: Date
         public let counters: [UInt32: Counters]
         public let wide: Bool
-        public init(t: Date, counters: [UInt32: Counters], wide: Bool) { self.t = t; self.counters = counters; self.wide = wide }
+        public let uptime: UInt32?
+        public let health: [UInt32: InterfaceHealth]
+        public init(t: Date, counters: [UInt32: Counters], wide: Bool, uptime: UInt32? = nil,
+                    health: [UInt32: InterfaceHealth] = [:]) {
+            self.t = t
+            self.counters = counters
+            self.wide = wide
+            self.uptime = uptime
+            self.health = health
+        }
     }
 
     /// 把各欄 walk 回來的資料組成介面清單（依 ifIndex 排序）
@@ -94,7 +103,10 @@ public enum Traffic {
     public static func loadInterfaces(_ client: SNMPClient) throws -> [NetInterface] {
         var rows: [SNMPVarBind] = []
         for column in [ifDescr, ifSpeed, ifOperStatus, ifName, ifHighSpeed, ifAlias] {
-            try client.walk(column, limit: 2_000) { rows.append($0); return true }
+            try Task.checkCancellation()
+            do {
+                try client.walk(column, limit: 2_000) { rows.append($0); return !Task.isCancelled }
+            } catch where column != ifDescr { continue }
         }
         return interfaces(rows)
     }
@@ -104,6 +116,7 @@ public enum Traffic {
         let (inCol, outCol) = wide ? (ifHCInOctets, ifHCOutOctets) : (ifInOctets, ifOutOctets)
         var out: [UInt32: Counters] = [:]
         for chunk in stride(from: 0, to: indexes.count, by: 10).map({ Array(indexes[$0..<min($0 + 10, indexes.count)]) }) {
+            try Task.checkCancellation()
             let vbs = try client.get(chunk.flatMap { [inCol.appending($0), outCol.appending($0)] })
             for (k, i) in chunk.enumerated() where 2 * k + 1 < vbs.count {
                 if let a = number(vbs[2 * k].value), let b = number(vbs[2 * k + 1].value) { out[i] = Counters(a, b) }
@@ -158,21 +171,27 @@ public struct TrafficHistory: Sendable {
     public private(set) var reads = 0
     public private(set) var failures = 0
     public private(set) var wide = true
+    public private(set) var health = HealthHistory()
     private var last: Traffic.Reading?
 
     public init() {}
 
     /// nil = 這次讀取失敗；第一次成功的讀取只當基準，還算不出速率
-    public mutating func record(_ r: Traffic.Reading?) {
+    public mutating func record(_ r: Traffic.Reading?, at time: Date = Date()) {
         reads += 1
+        health.record(r, previous: last, at: r?.t ?? time)
         guard let r else { failures += 1; return }
         wide = r.wide
         if let last {
             let dt = r.t.timeIntervalSince(last.t)
             for (i, c) in r.counters {
                 guard let p = last.counters[i] else { continue }
-                let point = Point(t: r.t, inBps: Traffic.rate(p.inOctets, c.inOctets, seconds: dt, wide: r.wide),
-                                  outBps: Traffic.rate(p.outOctets, c.outOctets, seconds: dt, wide: r.wide))
+                let reset = r.reset(i, since: last)
+                let point = Point(
+                    t: r.t,
+                    inBps: reset ? nil : Traffic.rate(p.inOctets, c.inOctets, seconds: dt, wide: r.wide),
+                    outBps: reset ? nil : Traffic.rate(p.outOctets, c.outOctets, seconds: dt, wide: r.wide)
+                )
                 var list = points[i, default: []]
                 list.append(point)
                 // ponytail: 依時間丟掉舊的；一小時最多 1800 筆（2 秒間隔），removeFirst 夠快
@@ -187,7 +206,10 @@ public struct TrafficHistory: Sendable {
         (points[index] ?? []).filter { $0.t >= since }
     }
 
-    public func latest(_ index: UInt32) -> Point? { points[index]?.last }
+    public func latest(_ index: UInt32) -> Point? {
+        guard let p = points[index]?.last, p.t == health.lastAttempt else { return nil }
+        return p
+    }
 
     /// since 之後進或出的最高速率
     public func peak(_ index: UInt32, since: Date) -> Double? {
