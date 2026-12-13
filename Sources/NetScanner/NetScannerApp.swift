@@ -77,7 +77,7 @@ enum RomanInput {
 enum InputField { case range, ports }
 
 enum SidebarItem: Hashable {
-    case all, favorites, local, routes, quality
+    case all, favorites, snapshots, local, routes, quality
     case host(String)   // 主機的 favoriteKey
 }
 
@@ -85,6 +85,10 @@ enum SidebarItem: Hashable {
 @Observable @MainActor final class AppModel {
     let site: Site
     let devices: DeviceDirectory
+    let archive: SnapshotArchive
+    var capture: ScanSnapshot?
+    var namingSnapshot = false
+    var savedSnapshot: UUID?
     private(set) var retired = false
     var range: String {
         didSet { UserDefaults.standard.set(range, forKey: site.key("scanRange")) }
@@ -97,6 +101,12 @@ enum SidebarItem: Hashable {
     init(site: Site) {
         self.site = site
         devices = DeviceDirectory(siteID: site.id)
+        #if QA
+        let base = QARunner.snapshotFolder
+        #else
+        let base = URL.applicationSupportDirectory.appendingPathComponent(Bundle.main.bundleIdentifier ?? "NetScanner")
+        #endif
+        archive = SnapshotArchive(siteID: site.id, base: base.appendingPathComponent("Snapshots"))
         range = UserDefaults.standard.string(forKey: site.key("scanRange")) ?? NetScan.localSubnet() ?? "192.168.1.1-254"
         portsText = UserDefaults.standard.string(forKey: site.key("scanPorts")) ?? ""
         favorites = Favorites.load(site)
@@ -151,6 +161,8 @@ enum SidebarItem: Hashable {
 
     /// 手動輸入的主機（沒掃描過也能直接做 SNMP、Modbus）；重新掃描網段時保留
     private(set) var manualIPs: Set<UInt32> = []
+    private(set) var unobservedManualIPs: Set<UInt32> = []
+    var observedCount: Int { hosts.count - manualIPs.filter { hosts[$0] != nil && unobservedManualIPs.contains($0) }.count }
 
     /// 直接連到一台主機：加進主機清單，回傳打開主機頁用的 key
     func openManualHost(_ text: String) throws -> String {
@@ -158,7 +170,10 @@ enum SidebarItem: Hashable {
             throw ScanError.badRange(text)
         }
         manualIPs.insert(ip)
-        if hosts[ip] == nil { hosts[ip] = ScanHost(ipValue: ip) }
+        if hosts[ip] == nil {
+            hosts[ip] = ScanHost(ipValue: ip)
+            unobservedManualIPs.insert(ip)
+        }
         return hosts[ip]!.favoriteKey
     }
 
@@ -245,7 +260,7 @@ enum SidebarItem: Hashable {
     func rescanFavorites() {
         let ips = Set(favorites.values.map(\.ipValue)).sorted()
         guard !ips.isEmpty else { error = String(localized: "我的最愛是空的"); return }
-        do { try scan(ips: ips) } catch { self.error = error.localizedDescription }
+        do { try scan(ips: ips, favoritesOnly: true) } catch { self.error = error.localizedDescription }
     }
 
     func stopScan() { scanTask?.cancel() }
@@ -261,7 +276,7 @@ enum SidebarItem: Hashable {
         } catch { self.error = error.localizedDescription }
     }
 
-    private func scan(ips: [UInt32]) throws {
+    private func scan(ips: [UInt32], favoritesOnly: Bool = false) throws {
         guard !retired, scanTask == nil else { return }
         let ports = try NetScan.parsePorts(portsText)
         error = nil
@@ -270,19 +285,37 @@ enum SidebarItem: Hashable {
         newKeys = []
         progress = 0
         hasScanned = true
+        unobservedManualIPs = manualIPs
+        capture = nil
+        savedSnapshot = nil
         scanTask = Task {
+            // 清單還有手動加入與前次保留的設備，快照只使用這次事件的最終值。
+            var observed: [UInt32: ScanHost] = [:]
             for await event in NetScan.scan(ips: ips, ports: ports) {
                 guard !retired, !Task.isCancelled else { break }
                 switch event {
-                case .host(let h): hosts[h.ipValue] = h; updateFavorite(h)
+                case .host(let h):
+                    observed[h.ipValue] = h
+                    unobservedManualIPs.remove(h.ipValue)
+                    hosts[h.ipValue] = h
+                    updateFavorite(h)
                 case .progress(let p, let s): progress = p; status = s
                 case .arpUnavailable: arpUnavailable = true
                 }
             }
-            // ponytail: 只在掃描完整跑完時記錄；停掉的掃描沒看到的主機不代表不存在
-            if Task.isCancelled { status = String(localized: "已停止") } else { newKeys = known.record(sortedHosts) }
+            guard !retired else { return }
+            finishScan(observed: Array(observed.values), ips: ips, ports: ports,
+                       favoritesOnly: favoritesOnly, cancelled: Task.isCancelled)
             scanTask = nil
         }
+    }
+
+    func finishScan(observed: [ScanHost], ips: [UInt32], ports: [UInt16], favoritesOnly: Bool, cancelled: Bool) {
+        let results = observed.sorted { $0.ipValue < $1.ipValue }
+        capture = ScanSnapshot(siteID: site.id, targets: ips, ports: ports,
+                               observed: results.map { SnapshotHost($0, alias: devices[$0].alias) },
+                               favoritesOnly: favoritesOnly, cancelled: cancelled, arpUnavailable: arpUnavailable)
+        if cancelled { status = String(localized: "已停止") } else { newKeys = known.record(results) }
     }
 
     // MARK: 單台主機的步驟
@@ -300,7 +333,12 @@ enum SidebarItem: Hashable {
         var found: ScanHost?
         for await event in NetScan.scan(ips: [h.ipValue], ports: ports) {
             guard !retired, !Task.isCancelled else { return }
-            if case .host(let n) = event { found = n; hosts[n.ipValue] = n; updateFavorite(n) }
+            if case .host(let n) = event {
+                found = n
+                unobservedManualIPs.remove(n.ipValue)
+                hosts[n.ipValue] = n
+                updateFavorite(n)
+            }
         }
         if Task.isCancelled { s.portState = .failed(String(localized: "已停止")); return }
         s.portState = found.map { .done(String(localized: "\($0.ports.count) 個開放 · \(elapsed(since: start))")) }
@@ -408,6 +446,14 @@ struct ContentView: View {
         .navigationSubtitle(subtitle)
         .frame(minWidth: 1000, minHeight: 600)
         .focusedSceneValue(\.scanCommands, commands)
+        .sheet(isPresented: $model.namingSnapshot) {
+            if let capture = model.capture {
+                SaveSnapshot(model: model, capture: capture) {
+                    search = ""
+                    selection = .snapshots
+                }
+            }
+        }
         .sheet(isPresented: $connecting) {
             ConnectHostSheet(model: model) { key in selection = .host(key) }
         }
@@ -439,6 +485,7 @@ struct ContentView: View {
         switch selection ?? .all {
         case .all: AllHostsView(model: model, search: $search, focus: $focus, connect: { connecting = true },
                                 ping: { quality.add($0); selection = .quality }) { selection = .host($0) }
+        case .snapshots: SnapshotsView(model: model, search: search)
         case .favorites: FavoritesView(model: model, search: search) { selection = .host($0) }
         case .local: LocalConnectionsView(model: local, search: search, refreshToken: localRefresh)
         case .routes: RoutesView(model: routes, search: search, refreshToken: localRefresh)
@@ -485,7 +532,7 @@ struct ContentView: View {
             hostBusy: session?.busy ?? false,
             decoding: session?.modbus.preview != nil,
             editingDevice: host.map { model.deviceDraft?.matches($0) == true } ?? false,
-            hasHosts: !model.hosts.isEmpty,
+            hasHosts: !model.hosts.isEmpty && page != .snapshots,
             hasFavorites: !model.favorites.isEmpty,
             isFavorite: host.map { model.favoriteKey(for: $0) != nil } ?? false,
             scan: { selection = .all; model.startScan() },
@@ -525,15 +572,21 @@ struct ContentView: View {
                     .help("顯示或隱藏設定欄（⌥⌘I）")
             }
             switch selection ?? .all {
-            case .favorites:
-                Button { model.scanTask == nil ? model.rescanFavorites() : model.stopScan() } label: {
-                    Label(model.scanTask == nil ? LocalizedStringKey("重掃最愛") : "停止",
-                          systemImage: model.scanTask == nil ? "arrow.clockwise" : "stop.fill")
-                        .labelStyle(.titleAndIcon)
-                        .contentTransition(.symbolEffect(.replace))
+            case .all, .favorites:
+                if model.capture != nil {
+                    Button("儲存快照", systemImage: "camera") { model.namingSnapshot = true }
+                        .disabled(model.savedSnapshot != nil)
                 }
-                .animation(.easeOut(duration: 0.2), value: model.scanTask == nil)
-                .help("只掃我的最愛裡的主機（⇧⌘R）")
+                if selection == .favorites {
+                    Button { model.scanTask == nil ? model.rescanFavorites() : model.stopScan() } label: {
+                        Label(model.scanTask == nil ? LocalizedStringKey("重掃最愛") : "停止",
+                              systemImage: model.scanTask == nil ? "arrow.clockwise" : "stop.fill")
+                            .labelStyle(.titleAndIcon)
+                            .contentTransition(.symbolEffect(.replace))
+                    }
+                    .animation(.easeOut(duration: 0.2), value: model.scanTask == nil)
+                    .help("只掃我的最愛裡的主機（⇧⌘R）")
+                }
             default:
                 EmptyView()
             }
@@ -544,6 +597,7 @@ struct ContentView: View {
         switch selection ?? .all {
         case .local: "過濾程式、位址、port"
         case .routes: "過濾路由表"
+        case .snapshots: "搜尋設備、IP 或 MAC"
         case .quality: "過濾名稱、IP"
         case .host: "過濾這台的結果"
         default: "搜尋名稱、位置、標籤或 IP"
@@ -553,6 +607,7 @@ struct ContentView: View {
     private var title: String {
         switch selection ?? .all {
         case .all: String(localized: "所有主機")
+        case .snapshots: String(localized: "掃描快照")
         case .favorites: String(localized: "我的最愛")
         case .local: String(localized: "本機連線")
         case .routes: String(localized: "本機路由")
@@ -567,6 +622,7 @@ struct ContentView: View {
             model.hosts.isEmpty ? (model.scanTask == nil ? String(localized: "尚未掃描") : model.status)
                 : String(localized: "\(model.hosts.count) 台 · \(model.openPortCount) 個開放 port")
         case .favorites: String(localized: "\(model.favorites.count) 台 · 依 MAC 記住")
+        case .snapshots: catalog.current.name
         case .local, .routes: ""
         case .quality: quality.paused ? String(localized: "已暫停") : String(localized: "\(quality.targets.count) 台 · 每 \(Int(quality.interval)) 秒")
         case .host(let key): model.host(for: key)?.ip ?? ""
@@ -594,6 +650,8 @@ struct SidebarView: View {
                         .tag(SidebarItem.all)
                     Label("我的最愛", systemImage: "star")
                         .tag(SidebarItem.favorites)
+                    Label("掃描快照", systemImage: "rectangle.on.rectangle")
+                        .tag(SidebarItem.snapshots)
                     Label("本機連線", systemImage: "laptopcomputer")
                         .tag(SidebarItem.local)
                     Label("本機路由", systemImage: "arrow.triangle.branch")
@@ -895,9 +953,9 @@ struct AllHostsView: View {
         HStack(alignment: .bottom, spacing: 36) {
             if model.scanTask != nil {
                 BigStat(value: "\(Int(model.progress * 100))%", label: LocalizedStringKey(model.status))
-                BigStat(value: "\(all.count)", label: "台已找到")
+                BigStat(value: "\(model.observedCount)", label: "台已找到")
             } else {
-                BigStat(value: "\(all.count)", label: "台在線", selected: filter == .all) { filter = .all }
+                BigStat(value: "\(model.observedCount)", label: "台在線", selected: filter == .all) { filter = .all }
                 BigStat(value: "\(model.openPortCount)", label: "個開放 port")
                 // 沒有新裝置就不佔位置；第一次掃描只記錄，不會出現
                 if !model.newKeys.isEmpty {
@@ -988,7 +1046,7 @@ struct FavoritesView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     PageHeading(command: "scan", title: "favorites",
                                 detail: String(localized: "「重掃最愛」只掃這幾台，不掃整個網段。"))
-                    let online = model.favorites.keys.filter { k in model.hosts.values.contains { $0.favoriteKey == k || "ip:\($0.ip)" == k } }.count
+                    let online = model.favorites.keys.filter { k in model.hosts.values.contains { !model.unobservedManualIPs.contains($0.id) && ($0.favoriteKey == k || "ip:\($0.ip)" == k) } }.count
                     HStack(alignment: .bottom, spacing: 36) {
                         BigStat(value: "\(model.favorites.count)", label: "台最愛")
                         if model.hasScanned {
@@ -1011,7 +1069,7 @@ struct FavoritesView: View {
     }
 
     private func card(key: String, saved: ScanHost) -> some View {
-        let live = model.hosts.values.first { $0.favoriteKey == key || "ip:\($0.ip)" == key }
+        let live = model.hosts.values.first { !model.unobservedManualIPs.contains($0.id) && ($0.favoriteKey == key || "ip:\($0.ip)" == key) }
         let h = live ?? saved
         let (badge, color): (LocalizedStringKey, Color) =
             live != nil ? ("在線", .green) : model.hasScanned ? ("這次沒回應", Theme.accent) : ("尚未掃描", .secondary)
