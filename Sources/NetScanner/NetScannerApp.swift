@@ -6,26 +6,39 @@ import SwiftUI
 @main
 struct NetScannerApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
+    @AppStorage("qualityMenu") private var menuEnabled = false
     var body: some Scene {
-        WindowGroup("NetScanner") { ContentView() }
+        Window("NetScanner", id: "main") { ContentView() }
             .commands {
                 AppCommands()
                 CommandGroup(after: .appInfo) {
                     Button("檢查更新…") { Task { await Updater.shared.check(userInitiated: true) } }
                 }
             }
+        MenuBarExtra(isInserted: $menuEnabled) {
+            QualityMenu(model: Monitoring.shared.quality)
+        } label: {
+            QualityMenuLabel(model: Monitoring.shared.quality)
+        }.menuBarExtraStyle(.window)
         Settings { SettingsView() }
     }
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+@MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
     // 讓 `swift run`（非 .app）也能出現在 Dock 並取得焦點
     func applicationDidFinishLaunching(_: Notification) {
+        let center = NSWorkspace.shared.notificationCenter
+        center.addObserver(self, selector: #selector(sleeping), name: NSWorkspace.willSleepNotification, object: nil)
+        center.addObserver(self, selector: #selector(waking), name: NSWorkspace.didWakeNotification, object: nil)
         NSApp.setActivationPolicy(.regular)
         NSApp.activate()
     }
-    func applicationShouldTerminateAfterLastWindowClosed(_: NSApplication) -> Bool { true }
-    func applicationWillTerminate(_: Notification) { RomanInput.restore() }
+    @objc private func sleeping() { Monitoring.shared.quality.suspend(sleep: true) }
+    @objc private func waking() { Monitoring.shared.quality.resume(sleep: true) }
+    func applicationShouldTerminateAfterLastWindowClosed(_: NSApplication) -> Bool {
+        !UserDefaults.standard.bool(forKey: "qualityMenu")
+    }
+    func applicationWillTerminate(_: Notification) { Monitoring.shared.quality.stopMonitoring(); RomanInput.restore() }
 }
 
 /// 我的最愛：key 為 `ScanHost.favoriteKey`（MAC，沒有才用 IP），存最後一次看到的主機資料到 UserDefaults
@@ -397,8 +410,9 @@ struct ContentView: View {
     @State private var localRefresh = 0
     @State private var local = LocalModel()
     @State private var updater = Updater.shared
-    @State private var routes = RoutesModel()
-    @State private var quality = QualityModel()
+    private var routes: RoutesModel { Monitoring.shared.routes }
+    private var quality: QualityModel { Monitoring.shared.quality }
+    @Environment(\.openWindow) private var openWindow
     @FocusState private var focus: InputField?
 
     var body: some View {
@@ -441,15 +455,21 @@ struct ContentView: View {
                 }
             }
         }
+        .onChange(of: Monitoring.shared.requested, initial: true) {
+            if Monitoring.shared.requested {
+                selection = .quality
+                search = ""
+                Monitoring.shared.requested = false
+            }
+        }
         .onChange(of: catalog.current.profile) { routes.profile = catalog.current.profile }
         .onChange(of: catalog.currentID) {
             model.retire()
-            quality.stopMonitoring()
+            Monitoring.shared.change(to: catalog.current)
             selection = .all
             search = ""
             focus = nil
             connecting = false
-            quality = QualityModel()
             model = AppModel(site: catalog.current)
             routes.profile = catalog.current.profile
             showingSites = false
@@ -474,12 +494,19 @@ struct ContentView: View {
         .task { updater.checkOnLaunch() }   // QA 截圖時不要跳出更新對話框
         .task {
             // 網路變化時比對路由設定檔；按通知的「套用…」打開本機路由頁並列出指令
+            RouteNotifier.shared.onQuality = {
+                quality.page = 2
+                Monitoring.shared.requested = true
+                openWindow(id: "main")
+                NSApp.activate()
+            }
             RouteNotifier.shared.onApply = { name in
+                openWindow(id: "main")
                 selection = .routes
                 Task { await routes.confirm(profileNamed: name) }
             }
             routes.profile = catalog.current.profile
-            routes.startWatching()
+            if routes.watcher == nil { routes.startWatching() }
         }
         #endif
         #if QA
@@ -490,6 +517,7 @@ struct ContentView: View {
         .onChange(of: focus) { RomanInput.update(restrict: focus != nil) }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in RomanInput.update(restrict: focus != nil) }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in RomanInput.update(restrict: focus != nil) }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in quality.checkPermission() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in RomanInput.update(restrict: focus != nil) }
     }
 

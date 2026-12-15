@@ -24,6 +24,48 @@ import SwiftUI
         guard let dir = env["NETSCAN_QA_DIR"] else { return }
         let out = URL(fileURLWithPath: dir)
         try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        if env["NETSCAN_QA_CLOSE"] == "1" {
+            try? await Task.sleep(for: .milliseconds(700))
+            let enabled = UserDefaults.standard.bool(forKey: "qualityMenu")
+            let ip = IPv4.parse("127.0.0.1")!
+            let host = ScanHost(ipValue: ip)
+            if model.favoriteKey(for: host) == nil { model.toggleFavorite(host) }
+            var details = DeviceDetails()
+            details.notes = "QA retained"
+            try! model.devices.save(details, for: host)
+            quality.add(ip)
+            try? await Task.sleep(for: .milliseconds(1100))
+            let count = quality.samples[ip]?.count ?? 0
+            precondition(count > 0)
+            quality.suspend(sleep: true)
+            precondition(quality.status(ip) == nil)
+            quality.resume(sleep: true)
+            quality.togglePause()
+            precondition(quality.paused && quality.status(ip) == nil)
+            quality.togglePause()
+            let window = mainWindow()!
+            try? Data("closing".utf8).write(to: out.appendingPathComponent("closing"))
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(3))
+                precondition(enabled && !window.isVisible && (quality.samples[ip]?.count ?? 0) > count + 1)
+                let favorites = Set(model.favorites.keys)
+                quality.history.note("QA history", at: Date(), ip: ip)
+                quality.flush(sync: true)
+                let reloaded = QualityModel(site: model.site)
+                precondition(!reloaded.history.spans.isEmpty && reloaded.history.notes.last?.ip == ip)
+                quality.clear()
+                let cleared = QualityModel(site: model.site)
+                precondition(cleared.history.spans.isEmpty && cleared.history.notes.isEmpty)
+                precondition(!favorites.isEmpty && Set(model.favorites.keys) == favorites && model.devices[host].notes == "QA retained")
+                quality.stopMonitoring()
+                quality.record(ip, PingSample(t: Date(), rtt: 1))
+                precondition(quality.samples.isEmpty)
+                try? Data("continued".utf8).write(to: out.appendingPathComponent("continued"))
+                NSApp.terminate(nil)
+            }
+            window.performClose(nil)
+            return
+        }
         let prefix = env["NETSCAN_QA_PREFIX"] ?? ""
         let only = env["NETSCAN_QA_ONLY"].flatMap { $0.isEmpty ? nil : Set($0.split(separator: ",").map(String.init)) }
 
@@ -43,6 +85,8 @@ import SwiftUI
             var entry = ["id": prefix + sc.id, "title": sc.title, "expect": sc.expect, "image": file]
             if let d = defaultButtonTitle(), !d.isEmpty { entry["auto"] = "對話框的預設按鈕（Return）：\(d)" }
             manifest.append(entry)
+            if quality.settings { quality.settings = false; try? await Task.sleep(for: .milliseconds(450)) }
+            if quality.previewMenu { quality.previewMenu = false; try? await Task.sleep(for: .milliseconds(450)) }
             if model.namingSnapshot {
                 model.namingSnapshot = false
                 try? await Task.sleep(for: .milliseconds(450))
@@ -135,6 +179,36 @@ import SwiftUI
         var key: String { model.sortedHosts.first.map(\.favoriteKey) ?? "ip:127.0.0.1" }
         var session: HostSession { model.session(for: key) }
         func waitSession() async { while session.busy { try? await Task.sleep(for: .milliseconds(100)) } }
+
+        func historyDemo() {
+            deviceDemo(model, selection: selection, size: NSSize(width: 1220, height: 800), editing: false)
+            let base = Calendar.current.startOfDay(for: Date()).addingTimeInterval(14 * 3600)
+            var history = QualityHistory()
+            var samples: [UInt32: [PingSample]] = [:]
+            for t in stride(from: 0, through: 3600, by: 2) {
+                let time = base.addingTimeInterval(Double(t))
+                if t == 0 { history.route("en0 · 10.0.0.1", at: time) }
+                if t == 1860 { history.route("en5 · 192.168.1.1", at: time) }
+                if t == 960 { history.interrupt(String(localized: "恢復監測"), at: base.addingTimeInterval(960)) }
+                if (481..<960).contains(t) { continue }
+                for n in [1, 2, 21, 22, 23] {
+                    let ip = IPv4.parse("192.168.1.\(n)")!
+                    let down = t >= 1920 && (n == 23 || n == 21 && t < 2160 || n == 22 && t < 2280)
+                    let sample = PingSample(t: time, rtt: down ? nil : 2.1)
+                    history.record(ip, sample: sample, state: down ? .down : .ok, interval: 2)
+                    if t > 3300 { samples[ip, default: []].append(sample) }
+                }
+                if t == 480 { history.interrupt(String(localized: "Mac 休眠"), at: time) }
+            }
+            quality.loadDemo(samples, now: base.addingTimeInterval(3600))
+            quality.paused = false
+            quality.denied = false
+            quality.interval = 2
+            quality.history = history
+            quality.page = 1
+            quality.selected = IPv4.parse("192.168.1.23")
+            selection.wrappedValue = .quality
+        }
 
         func diagnostics(_ scenario: Int) async {
             let size = scenario == 2 ? NSSize(width: 1000, height: 600) : NSSize(width: 1230, height: 790)
@@ -785,6 +859,26 @@ import SwiftUI
             Scenario(id: "30a-path", title: "多網卡實測", expect: "預設 en0，實測 en5。") { await diagnostics(0) },
             Scenario(id: "30b-unknown", title: "多網卡不確定", expect: "不將預設路由視為實測。") { await diagnostics(1) },
             Scenario(id: "30c-dns", title: "窄視窗 DNS 失敗", expect: "名稱解析失敗，指定服務仍通過。") { await diagnostics(2) },
+            Scenario(id: "31a-history", title: "監測時間軸", expect: "失聯 28 分鐘、未監測 8 分鐘，路由切換早於失聯。") { historyDemo() },
+            Scenario(id: "31b-events", title: "合併事件", expect: "三台失聯，兩台恢復，一台仍失聯。") {
+                historyDemo()
+                quality.page = 2
+            },
+            Scenario(id: "31c-menu", title: "選單列內容預覽", expect: "一台失聯，與主畫面一致。") {
+                historyDemo()
+                quality.previewMenu = true
+            },
+            Scenario(id: "31d-narrow", title: "暫停與通知遭拒", expect: "沒有通知權限仍能查看歷史。") {
+                quality.previewMenu = false
+                historyDemo()
+                quality.paused = true
+                quality.denied = true
+                mainWindow()?.setContentSize(NSSize(width: 1000, height: 600))
+            },
+            Scenario(id: "31e-settings", title: "通知與保留期限", expect: "逐台選擇重要設備，提供清除入口。") {
+                historyDemo()
+                quality.settings = true
+            },
             Scenario(id: "26a-sites", title: "案場工作區：多個符合",
                      expect: "工具列顯示台中一廠，兩組設定檔符合相同網段，未自動切換。") {
                 model.namingSnapshot = false

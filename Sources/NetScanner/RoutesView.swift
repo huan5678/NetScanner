@@ -63,6 +63,7 @@ import UserNotifications
 
     /// 網路變了（插拔網卡、換 Wi‑Fi、gateway 改變）：重新讀取並比對，符合又不同時提醒一次
     func networkChanged() async {
+        let site = SiteCatalog.shared.currentID
         if orderChanged || serviceChanged {
             // 本機路由頁有還沒套用的修改：不重新讀取（會蓋掉正在編輯的內容），只更新路由表再比對
             table = await Routes.table()
@@ -70,6 +71,8 @@ import UserNotifications
         } else {
             await reload()
         }
+        guard site == SiteCatalog.shared.currentID else { return }
+        Monitoring.shared.quality.routeChanged(network?.key.replacingOccurrences(of: "|", with: " · ") ?? "—")
         guard autoNotify, let n = network, case .different(let name) = match else { return }
         let key = n.key + "|" + name
         guard key != notified else { return }
@@ -537,6 +540,7 @@ extension RoutesModel {
 @MainActor final class RouteNotifier: NSObject, UNUserNotificationCenterDelegate {
     static let shared = RouteNotifier()
     var onApply: ((String) -> Void)?
+    var onQuality: (() -> Void)?
     private let center = UNUserNotificationCenter.current()
 
     override private init() {
@@ -562,6 +566,10 @@ extension RoutesModel {
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        if let site = response.notification.request.content.userInfo["qualitySite"] as? String {
+            await MainActor.run { if site == SiteCatalog.shared.currentID { onQuality?() } }
+            return
+        }
         guard let name = response.notification.request.content.userInfo["profile"] as? String else { return }
         let id = response.actionIdentifier
         guard id == "apply" || id == UNNotificationDefaultActionIdentifier else { return }

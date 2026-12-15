@@ -2,90 +2,6 @@ import Charts
 import ScannerCore
 import SwiftUI
 
-/// 連線品質：持續 ping 多台主機，保留最近 30 分鐘的延遲
-@Observable @MainActor final class QualityModel {
-    static let keep: TimeInterval = 1800   // 每台保留 30 分鐘
-    static let span: TimeInterval = 300    // 圖表與統計看最近 5 分鐘
-
-    var targets: [UInt32] = []
-    var samples: [UInt32: [PingSample]] = [:]
-    var interval: Double = 1 { didSet { monitor?.set(interval: interval) } }
-    var paused = false
-    var selected: UInt32?
-    var now = Date()
-    /// 第一次打開時用我的最愛當預設；之後使用者移除光了也不會自己補回來
-    private var seeded = false
-    @ObservationIgnored private var monitor: PingMonitor?
-    /// QA 截圖用：放進示範資料後不要真的 ping
-    @ObservationIgnored private var frozen = false
-
-    func loadDemo(_ data: [UInt32: [PingSample]], now: Date) {
-        frozen = true; seeded = true
-        monitor?.stop()
-        targets = data.keys.sorted(); samples = data; self.now = now
-    }
-
-    func open(defaults: [UInt32]) {
-        if !seeded { seeded = true; if targets.isEmpty { targets = defaults } }
-        start()
-    }
-
-    func add(_ ip: UInt32) {
-        seeded = true
-        if !targets.contains(ip) { targets.append(ip) }
-        selected = ip
-        start()
-    }
-
-    func remove(_ ip: UInt32) {
-        targets.removeAll { $0 == ip }
-        samples[ip] = nil
-        if selected == ip { selected = nil }
-        monitor?.set(targets: targets)
-    }
-
-    func stopMonitoring() {
-        paused = true
-        monitor?.stop()
-        monitor = nil
-        targets.removeAll()
-        samples.removeAll()
-    }
-
-    func togglePause() {
-        paused.toggle()
-        if paused { monitor?.stop() } else { monitor?.start() }
-    }
-
-    private func start() {
-        guard !frozen else { return }
-        if monitor == nil {
-            monitor = PingMonitor(interval: interval) { [weak self] ip, s in
-                Task { @MainActor [weak self] in self?.record(ip, s) }
-            }
-        }
-        monitor?.set(targets: targets)
-        if !paused { monitor?.start() }
-    }
-
-    func record(_ ip: UInt32, _ s: PingSample) {
-        guard targets.contains(ip) else { return }
-        var list = samples[ip, default: []]
-        list.append(s)
-        // ponytail: 依時間丟掉 30 分鐘前的資料；陣列 removeFirst 在幾千筆內夠快
-        if let i = list.firstIndex(where: { s.t.timeIntervalSince($0.t) <= Self.keep }), i > 0 { list.removeFirst(i) }
-        samples[ip] = list
-        now = max(now, s.t)
-    }
-
-    func window(_ ip: UInt32) -> [PingSample] {
-        (samples[ip] ?? []).filter { now.timeIntervalSince($0.t) <= Self.span }
-    }
-
-    func health(_ ip: UInt32) -> PingHealth { PingHealth.of(window(ip), now: now) }
-    var problemCount: Int { targets.filter { health($0) != .ok }.count }
-}
-
 struct QualityView: View {
     @Bindable var model: QualityModel
     @Bindable var app: AppModel
@@ -109,7 +25,7 @@ struct QualityView: View {
         let id: UInt32
         let name: String
         let stats: PingStats
-        let health: PingHealth
+        let health: QualityHistory.State?
         let window: [PingSample]
     }
 
@@ -117,16 +33,28 @@ struct QualityView: View {
         let q = search.lowercased()
         return model.targets.map { ip in
             let w = model.window(ip)
-            return Row(id: ip, name: name(ip), stats: PingStats(w.map(\.rtt)), health: PingHealth.of(w, now: model.now), window: w)
+            return Row(id: ip, name: name(ip), stats: PingStats(w.map(\.rtt)), health: model.status(ip), window: w)
         }
         .filter { q.isEmpty || "\($0.name) \(IPv4.string($0.id))".lowercased().contains(q) }
     }
 
     var body: some View {
         Group {
-            if model.targets.isEmpty { emptyState } else { page }
+            if model.page != 0 {
+                QualityTimeline(model: model, name: name, search: search)
+            } else if model.targets.isEmpty { emptyState } else { page }
         }
-        .task { model.open(defaults: app.favorites.values.map(\.ipValue).sorted()) }
+        #if QA
+        .sheet(isPresented: $model.previewMenu) { QualityMenu(model: model) }
+        #endif
+        .sheet(isPresented: $model.settings) { QualitySettings(model: model) }
+        .task {
+            model.open(defaults: app.favorites.values.map(\.ipValue).sorted())
+            model.checkPermission()
+        }
+        .onChange(of: model.targets.map(name), initial: true) {
+            model.names = Dictionary(uniqueKeysWithValues: Set(model.targets).map { ($0, name($0)) })
+        }
     }
 
     // MARK: 頁面
@@ -154,13 +82,16 @@ struct QualityView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
 
-            HStack(alignment: .bottom, spacing: 36) {
+            QualityTabs(model: model)
+            HStack(alignment: .bottom, spacing: 24) {
                 BigStat(value: "\(rows.filter { $0.health == .ok }.count)", label: "台正常")
                 let warn = rows.filter { $0.health == .warn }.count, down = rows.filter { $0.health == .down }.count
                 BigStat(value: "\(warn)", label: "台不穩", attention: warn > 0)
                 BigStat(value: "\(down)", label: "台斷線", attention: down > 0)
-                let all = rows.map(\.stats.lossRate)
-                BigStat(value: pct(all.isEmpty ? 0 : all.reduce(0, +) / Double(all.count)), label: "整體掉封包")
+                let unknown = rows.filter { $0.health == nil }.count
+                if unknown > 0 { BigStat(value: "\(unknown)", label: "未監測") }
+                let all = rows.filter { $0.health != nil }.map(\.stats.lossRate)
+                BigStat(value: all.isEmpty ? "—" : pct(all.reduce(0, +) / Double(all.count)), label: "整體掉封包")
                 Spacer(minLength: 0)
             }
 
@@ -192,6 +123,7 @@ struct QualityView: View {
     private func points(_ ip: UInt32, _ w: [PingSample], cap: Double) -> [Point] {
         var seg = 0, out: [Point] = []
         for (i, s) in w.enumerated() {
+            if i > 0 && s.t.timeIntervalSince(w[i-1].t) > model.interval * 1.5 { seg += 1 }
             guard let r = s.rtt else { seg += 1; continue }
             out.append(Point(id: i, t: s.t, v: min(r, cap), series: "\(ip)-\(seg)"))
         }
@@ -300,11 +232,11 @@ struct QualityView: View {
             }
             .width(min: 44, ideal: 50)
             TableColumn("狀態") { r in
-                Text(r.health == .ok ? LocalizedStringKey("正常") : r.health == .warn ? "不穩" : "斷線")
+                Text(qualityText(r.health))
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(r.health == .ok ? Color.green : Theme.accent)
+                    .foregroundStyle(qualityColor(r.health))
             }
-            .width(min: 36, ideal: 40)
+            .width(min: 48, ideal: 64)
         }
         .alternatingRowBackgrounds(.disabled)
         .scrollDisabled(true)   // 整頁會捲，表格本身不要再有捲軸；所以欄寬總和要放得進最小視窗（1000 寬）
@@ -405,6 +337,7 @@ struct QualityView: View {
     private var emptyState: some View {
         VStack(alignment: .leading, spacing: 12) {
             PageHeading(command: "ping", title: String(localized: "0 台")) { EmptyView() }
+            QualityTabs(model: model)
             Text("還沒有要監測的主機").font(Theme.mono(20, .bold)).padding(.top, 14)
             Text("連線品質會持續 ping 你選的主機，畫出延遲曲線和掉封包的時間點。預設監測我的最愛；也可以在「所有主機」的指令列打 ping .20 加一台。")
                 .foregroundStyle(.secondary)
