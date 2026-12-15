@@ -84,6 +84,14 @@ The comparison freezes the latest successful sample when you open it. It makes n
 
 > **Before writing, verify the device, Unit ID, table, and address.** Writing a coil or holding register can start or stop machinery. NetScanner requires two confirmations, then reads the value back. Writes are disabled during polling.
 
+### Reuse point settings on another meter
+
+In **Modbus → Point templates**, open the source menu to import a [UTF-8 CSV sample](docs/modbus-template.csv) or use the labels on the current device, Unit ID and table. Labels without a saved format inherit the current read format. Use the share menu to save a named template in this site or export a CSV.
+
+Choose the target device and Unit ID. Select a conflict to compare the current and incoming settings side by side. Check **Use template** only for rows you want to replace. Invalid rows are skipped. **Apply** updates local display settings only. **Cancel** discards the preview. Read the matching table and address range to see the values.
+
+CSV v1 uses the exact sample header. Set `base` to 0 or 1. Address 101 with base 1 maps to device address 100. Each row must fit within 0–65535 without overlapping another point. Use `AB` for 16-bit values and `UInt16` with `AB` for bit tables. Files are limited to 2 MB and 10,000 points. Connection details and Unit IDs are excluded. The template CSV and trend history CSV use different formats.
+
 <details>
 <summary>Modbus formats, trends, and scaling</summary>
 

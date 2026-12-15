@@ -732,6 +732,22 @@ import SwiftUI
                      expect: "需注意表格列出中斷、異常與讀取失敗") { panelDemo(24, table: true) },
             Scenario(id: "28e-unmapped", title: "介面健康：無法配對",
                      expect: "只有邏輯介面，停用面板切換，窄視窗仍能查看表格。") { panelDemo(0) },
+            Scenario(id: "29a-templates", title: "點位範本", expect: "左右核對 ABCD 和 CDAB，4 新增、1 衝突、1 無效。") {
+                deviceDemo(model, selection: selection, size: NSSize(width: 1260, height: 800), editing: false, hostPage: true)
+                showInspector.wrappedValue = true
+                let h = model.hosts[IPv4.parse("192.168.1.21")!]!
+                let session = model.session(for: h.favoriteKey)
+                var l = ModbusLabel(name: "功率", unit: "kW")
+                l.encoding = PointEncoding(.float32, swap: false)
+                ModbusLabels.save([102: l], host: model.site.key(h.favoriteKey), unit: 1, table: .holdingRegisters)
+                session.step = .modbus
+                session.modbus.unit = 1
+                session.modbus.templateDemo = true
+                session.modbus.templatesOpen = true
+            },
+            Scenario(id: "29b-templates-narrow", title: "點位範本窄視窗", expect: "仍可選擇設備及取消套用。") {
+                mainWindow()?.setContentSize(NSSize(width: 1000, height: 600))
+            },
             Scenario(id: "26a-sites", title: "案場工作區：多個符合",
                      expect: "工具列顯示台中一廠，兩組設定檔符合相同網段，未自動切換。") {
                 model.namingSnapshot = false

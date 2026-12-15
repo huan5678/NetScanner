@@ -182,6 +182,12 @@ enum SidebarItem: Hashable {
         hosts.values.first { $0.favoriteKey == key || "ip:\($0.ip)" == key } ?? favorites[key]
     }
 
+    func pointSessions(_ host: ScanHost) -> [HostSession] {
+        sessions.compactMap { key, session in
+            self.host(for: key)?.favoriteKey == host.favoriteKey ? session : nil
+        }
+    }
+
     /// 切換主機時保留每台的步驟結果
     func session(for key: String) -> HostSession {
         if let s = sessions[key] { return s }
@@ -349,7 +355,7 @@ enum SidebarItem: Hashable {
     func run(key: String) {
         let s = session(for: key)
         guard !retired, let ip = host(for: key)?.ip else { return }
-        if s.step == .modbus && s.modbus.preview != nil { return }
+        if s.step == .modbus && (s.modbus.preview != nil || s.modbus.templatesOpen) { return }
         if s.step == .snmp || s.step == .traffic, !s.snmp.canUse(account: account(for: key)) {
             s.snmp.invalidate()
             error = String(localized: "設備身分未確認，暫不讀寫鑰匙圈。")
@@ -360,7 +366,9 @@ enum SidebarItem: Hashable {
             switch s.step {
             case .ports: await rescan(key: key, session: s)
             case .snmp: await s.snmp.run(ip: ip, account: account(for: key))
-            case .modbus: s.modbus.polling ? await s.modbus.poll(ip: ip) : await s.modbus.read(ip: ip)
+            case .modbus:
+                if let h = host(for: key) { s.modbus.labelHost = site.key(h.favoriteKey) }
+                s.modbus.polling ? await s.modbus.poll(ip: ip) : await s.modbus.read(ip: ip)
             case .trace: await s.trace.run(ip: ip)
             case .traffic: await s.traffic.run(ip: ip, creds: s.snmp.creds, deviceKey: site.key(key))
             }

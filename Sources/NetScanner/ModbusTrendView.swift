@@ -41,14 +41,17 @@ struct ModbusTrendView: View {
         func text(_ v: Double?) -> String {
             guard let v else { return "—" }
             guard let label else { return ModbusTrendView.number(v) }
-            return v.formatted(.number.precision(.fractionLength(label.decimals)))
+            return label.display(v)
         }
     }
 
     /// 換算後的數列與統計：倍率可能是負的，所以從換算後的值重新算 min/max
     private func row(_ i: Int, _ address: Int, since: Date) -> Row {
         let l = step.labels[address]
-        let s = trend.series(i, since: since).map { (t: $0.t, v: $0.v.map { l?.apply($0) ?? $0 }) }
+        let s = trend.series(i, since: since).map { sample in
+            let scaled = sample.v.map { l?.apply($0) ?? $0 }
+            return (t: sample.t, v: scaled?.isFinite == true ? scaled : nil)
+        }
         return Row(id: i, address: address, label: l, stats: ModbusTrend.stats(s.compactMap(\.v)), series: s)
     }
 
