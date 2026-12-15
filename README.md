@@ -68,7 +68,11 @@ Add the gateway, switch, and devices you want to track to **Favorites**, then op
 
 ![Connection Quality compares six hosts, with an unstable core switch and an offline PLC-B](docs/screenshots/quality-en.jpg)
 
-- **Connection Quality** samples every 1, 2, or 5 seconds, keeps the last 30 minutes, and exports CSV.
+- **Live** samples every 1, 2, or 5 seconds. Export up to 30 minutes of recent samples as CSV.
+- **History** aligns devices and default route changes. Select a device to inspect monitored time, outage duration, mean latency and field notes. Hatched intervals indicate missing observations, including pauses, sleep and time away from the app. These intervals count toward neither normal nor offline time.
+- **Events** groups outages within five seconds. Expand a group to check each device’s recovery time. A nearby route change alone cannot establish the cause.
+- **Monitoring settings** lets you choose important devices for grouped notifications. History works even if notifications are denied. Enable the menu bar to continue monitoring after closing the main window. Quit ends monitoring. With the menu bar disabled, closing the last window still quits the app.
+- Monitoring history stays on this Mac, separated by site. Keep 7, 30 (default) or 90 days. Clearing history removes monitoring records and history notes for that site while preserving Favorites and device notes.
 - **Trace** compares latency and packet loss at each hop. If later hops and the destination respond normally, one silent hop alone does not establish an outage.
 - **Traffic** uses SNMP to show inbound and outbound rates, utilization, and the five-minute peak for each interface. Sample every 2, 5, 10, or 30 seconds and display rates in bps or Bytes/s.
 - **Port panel** shows ports mapped by the switch or inferred from unique interface names. Check the source in the inspector and use **Adjust layout** to match the chassis. Layouts are saved locally per site and device. Unmapped interfaces remain in **Table**.

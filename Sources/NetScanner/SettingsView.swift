@@ -6,6 +6,7 @@ struct SettingsView: View {
     /// 空字串 = 跟隨系統
     @AppStorage("appLanguage") private var language = ""
     @AppStorage("autoCheckUpdates") private var autoCheckUpdates = true
+    @AppStorage("qualityMenu") private var menuEnabled = false
     @State private var changed = false
 
     private static let languages: [(code: String, name: String)] = [
@@ -20,6 +21,7 @@ struct SettingsView: View {
                 ForEach(Self.languages, id: \.code) { Text(verbatim: $0.name).tag($0.code) }
             }
             Toggle("自動檢查更新（每天最多一次）", isOn: $autoCheckUpdates)
+            Toggle("顯示在選單列，關窗後繼續監測", isOn: $menuEnabled)
             if changed {
                 HStack {
                     Text("變更語言後需重新啟動 App 才會生效。").foregroundStyle(.secondary)
