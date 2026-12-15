@@ -286,6 +286,10 @@ struct WalkRow: Identifiable {
     var trend: ModbusTrend?          // 有值就顯示趨勢；下一次一般讀取會清掉
     var trendSelected: Int?
     // 位址標籤：依「主機 + 讀取時的 Unit ID + 資料表」記住
+    var templatesOpen = false
+    #if QA
+    var templateDemo = false
+    #endif
     var labelHost = ""
     var labels: [Int: ModbusLabel] = [:]
     var labelAddress: Int?           // 設定欄正在編輯的位址（跟著表格選取）
@@ -296,8 +300,13 @@ struct WalkRow: Identifiable {
     }
 
     func setLabel(_ label: ModbusLabel?, at address: Int) {
-        labels[address] = label
+        var updated = label
+        let removedEncoding = updated == nil && labels[address]?.encoding != nil
+        if removedEncoding && isPolling { return }
+        updated?.encoding = labels[address]?.encoding
+        labels[address] = updated
         ModbusLabels.save(labels, host: labelHost, unit: lastUnit, table: lastTable)
+        if removedEncoding { refreshPoints() }
     }
 
     /// 這個位址最近一次讀到的原始數字（給設定欄預覽換算）
@@ -334,7 +343,15 @@ struct WalkRow: Identifiable {
     }
 
     func reformat() {
-        rows = (lastTable.isBits ? ModbusFormat.uint16 : format).rows(lastRegs, start: lastStart, wordSwap: wordSwap)
+        rows = (lastTable.isBits ? ModbusFormat.uint16 : format).pointRows(lastRegs, start: lastStart, wordSwap: wordSwap, labels: labels)
+    }
+
+    func refreshPoints() {
+        loadLabels()
+        trend = trend?.reformatted(format: lastTable.isBits ? .uint16 : format, wordSwap: wordSwap, start: lastStart, labels: labels)
+        trendSelected = trend?.addresses.isEmpty == false ? 0 : nil
+        labelAddress = nil
+        reformat()
     }
 
     /// 每隔 pollInterval 重讀同一段位址，直到被停止；讀取失敗只記次數，不中斷
@@ -344,24 +361,26 @@ struct WalkRow: Identifiable {
             guard (0...65535).contains(start) else { throw ModbusError.invalid(String(localized: "位址要在 0～65535")) }
             let c = try client(ip), table = table, unit = unit, start = start, count = count
             let fmt = table.isBits ? ModbusFormat.uint16 : format, swap = wordSwap
-            var tr = ModbusTrend(addresses: fmt.rows([UInt16](repeating: 0, count: count), start: start, wordSwap: swap).map(\.address))
+            lastStart = start
+            lastTable = table
+            lastUnit = unit
+            loadLabels()
+            let definitions = labels
+            let initial = fmt.pointRows([UInt16](repeating: 0, count: count), start: start, wordSwap: swap, labels: definitions)
+            var tr = ModbusTrend(addresses: initial.map(\.address))
             lastRegs = []
             rows = []
             trend = tr
             if trendSelected.map({ $0 >= tr.addresses.count }) ?? true { trendSelected = 0 }
             isPolling = true
             defer { isPolling = false }
-            lastStart = start
-            lastTable = table
-            lastUnit = unit
-            loadLabels()
             while !Task.isCancelled {
                 let t = Date()
                 // ponytail: 同一個 ModbusClient 會保持連線，斷線時下一次請求自動重連
                 if let regs = try? await background({ try c.read(table, unit: unit, start: UInt16(start), count: count)}) {
                     lastRegs = regs
-                    reformat()
-                    tr.record(t, regs: regs, rows: fmt.rows(regs, start: start, wordSwap: swap))
+                    rows = fmt.pointRows(regs, start: start, wordSwap: swap, labels: definitions)
+                    tr.record(t, regs: regs, rows: rows)
                 } else {
                     tr.record(t, regs: nil, rows: nil)
                 }
@@ -558,7 +577,7 @@ struct HostPageView: View {
                 if s.busy {
                     Button(s.modbus.isPolling ? LocalizedStringKey("停止輪詢") : s.trace.isTracing ? "停止追蹤" : s.traffic.isMonitoring ? "停止監看" : "停止", systemImage: "stop.fill", action: s.stop)
                         .fixedSize()
-                } else if !editing && !decoding {
+                } else if !editing && !decoding && !(s.step == .modbus && s.modbus.templatesOpen) {
                     Button { model.run(key: key) } label: {
                         Label(s.step == .modbus && s.modbus.polling ? LocalizedStringKey("開始輪詢") : s.step.runTitle, systemImage: "play.fill")
                     }
@@ -575,9 +594,17 @@ struct HostPageView: View {
                     Spacer()
                     Button("結束比對") { s.modbus.preview = nil }
                 } else {
-                    ToolStatus(state: state(s), hint: hint(h, s))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    if s.step == .modbus && !editing && s.modbus.canPreview {
+                    if s.step == .modbus && s.modbus.templatesOpen {
+                        Text("點位比對").font(.headline)
+                        Spacer()
+                    } else {
+                        ToolStatus(state: state(s), hint: hint(h, s))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    if s.step == .modbus && !editing {
+                        Button(s.modbus.templatesOpen ? LocalizedStringKey("結束比對") : "點位範本") { s.modbus.templatesOpen.toggle() }.disabled(s.busy)
+                    }
+                    if s.step == .modbus && !editing && s.modbus.canPreview && !s.modbus.templatesOpen {
                         Button("解碼比對") { s.modbus.openPreview() }
                             .disabled(s.busy && !s.modbus.isPolling)
                     }
@@ -624,7 +651,9 @@ struct HostPageView: View {
             .stepFrame()
         case .snmp: SNMPResults(step: s.snmp, search: search, ip: h.ip)
         case .modbus:
-            if let preview = s.modbus.preview { RegisterPreviewView(preview: preview, labels: s.modbus.labels, search: search) }
+            if s.modbus.templatesOpen {
+                PointTemplateView(model: model, step: s.modbus, host: h).id(h.favoriteKey)
+            } else if let preview = s.modbus.preview { RegisterPreviewView(preview: preview, labels: s.modbus.labels, search: search) }
             else if let trend = s.modbus.trend { ModbusTrendView(step: s.modbus, trend: trend) }
             else { ModbusResults(step: s.modbus, search: search) }
         case .trace: TraceResults(step: s.trace)
@@ -958,7 +987,13 @@ struct StepInspector: View {
             case .ports: portsForm
             case .snmp: snmpForm
             case .modbus:
-                if let preview = session.modbus.preview {
+                if session.modbus.templatesOpen {
+                    Section("點位範本") {
+                        Text("從來源選單匯入 CSV，或選取目前設備的標籤。使用分享選單儲存範本或匯出 CSV。")
+                        Text("同位址預設保留原設定。請逐筆確認後勾選「改用範本」。")
+                        Text("範本不含設備連線資訊。套用不會寫入設備。")
+                    }
+                } else if let preview = session.modbus.preview {
                     RegisterPreviewInspector(preview: preview, step: session.modbus)
                 } else { modbusForm }
             case .trace: TraceForm(step: session.trace, busy: session.busy)
@@ -1125,12 +1160,18 @@ struct LabelEditor: View {
             TextField("倍率", text: $scale, prompt: Text(verbatim: "1")).font(.body.monospaced()).formRow("倍率")
             TextField("偏移", text: $offset, prompt: Text(verbatim: "0")).font(.body.monospaced()).formRow("偏移")
             TextField("單位", text: $unit, prompt: Text("例如 °C")).formRow("單位")
+            if let spec = step.labels[address]?.encoding {
+                Text(verbatim: spec.type + " · " + spec.order).font(Theme.mono(12))
+            }
             Text(verbatim: preview).font(Theme.mono(12)).textSelection(.enabled)
             if let error { Text(error).font(.callout).foregroundStyle(Theme.accent) }
             HStack {
                 Spacer()
-                Button("清除標籤") { step.setLabel(nil, at: address); load() }
-                    .disabled(step.labels[address] == nil)
+                Button("清除標籤") {
+                    step.setLabel(nil, at: address)
+                    load()
+                }
+                    .disabled(step.labels[address] == nil || step.isPolling)
                 Button("套用") { apply() }.buttonStyle(AccentButtonStyle())
             }
         } header: {
@@ -1158,7 +1199,12 @@ struct LabelEditor: View {
 
     private func apply() {
         do {
-            step.setLabel(try ModbusLabel.parse(name: name, scale: scale, offset: offset, unit: unit), at: address)
+            let label = try ModbusLabel.parse(name: name, scale: scale, offset: offset, unit: unit)
+            if label == nil && step.isPolling && step.labels[address]?.encoding != nil {
+                error = String(localized: "請先停止目標設備的監看")
+                return
+            }
+            step.setLabel(label, at: address)
             error = nil
         } catch { self.error = error.localizedDescription }
     }

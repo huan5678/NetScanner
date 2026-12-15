@@ -342,9 +342,24 @@ public struct ModbusTrend: Sendable {
 
     public init(addresses: [Int]) { self.addresses = addresses }
 
+    public func reformatted(format: ModbusFormat, wordSwap: Bool, start: Int, labels: [Int: ModbusLabel]) -> Self {
+        guard let first = reads.compactMap(\.regs).first else { return self }
+        func decode(_ regs: [UInt16]) -> [ModbusFormat.Row] {
+            format.pointRows(regs, start: start, wordSwap: wordSwap, labels: labels)
+        }
+        var result = Self(addresses: decode(first).map(\.address))
+        result.reads = reads.map { read in
+            Read(t: read.t, regs: read.regs, values: read.regs.map { decode($0).map { Self.number($0) ?? .nan } })
+        }
+        result.total = total
+        result.failures = failures
+        return result
+    }
+
     /// rows 的數值：十進位格式直接解析，Hex 用原始值
     public static func number(_ row: ModbusFormat.Row) -> Double? {
-        Double(row.value) ?? UInt32(row.raw.replacingOccurrences(of: " ", with: ""), radix: 16).map(Double.init)
+        if let value = Double(row.value) { return value.isFinite ? value : nil }
+        return UInt32(row.raw.replacingOccurrences(of: " ", with: ""), radix: 16).map(Double.init)
     }
 
     public mutating func record(_ t: Date, regs: [UInt16]?, rows: [ModbusFormat.Row]?) {
@@ -383,7 +398,7 @@ public struct ModbusTrend: Sendable {
         return reads.flatMap { r -> [[String]] in
             let t = iso.string(from: r.t)
             guard let regs = r.regs else { return addresses.map { [t, String($0), "", "", labels[$0]?.name ?? "", ""] } }
-            return format.rows(regs, start: start, wordSwap: wordSwap).map { row in
+            return format.pointRows(regs, start: start, wordSwap: wordSwap, labels: labels).map { row in
                 let l = labels[row.address]
                 let scaled = l.flatMap { l in Self.number(row).map { l.plain($0) } } ?? ""
                 return [t, String(row.address), row.raw, row.value, l?.name ?? "", scaled]
@@ -400,6 +415,7 @@ public struct ModbusLabel: Codable, Equatable, Sendable {
     public var scale: Double
     public var offset: Double
     public var unit: String
+    public var encoding: PointEncoding?
 
     public init(name: String, scale: Double = 1, offset: Double = 0, unit: String = "") {
         self.name = name
@@ -424,12 +440,21 @@ public struct ModbusLabel: Codable, Equatable, Sendable {
 
     /// 換算後的數字，依目前語系加千分位（不含單位）
     public func format(_ raw: Double) -> String {
-        apply(raw).formatted(.number.precision(.fractionLength(decimals)))
+        display(apply(raw))
+    }
+
+    public func display(_ scaled: Double) -> String {
+        guard scaled.isFinite else { return "—" }
+        let maximum = encoding?.type.hasPrefix("Float") == true ? 9 : decimals
+        return scaled.formatted(.number.precision(.fractionLength(decimals...maximum)))
     }
 
     /// 給 CSV 用：不加千分位、小數點固定是「.」
     public func plain(_ raw: Double) -> String {
-        String(format: "%.\(decimals)f", apply(raw))
+        let value = apply(raw)
+        guard value.isFinite else { return "" }
+        if encoding?.type.hasPrefix("Float") == true { return String(value) }
+        return String(format: "%.\(decimals)f", value)
     }
 
     /// 設定欄四個欄位的文字；全部留白代表沒有標籤（回傳 nil）

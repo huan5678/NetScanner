@@ -1,0 +1,6 @@
+version,table,address,base,name,type,order,scale,offset,unit
+1,holdingRegisters,100,0,線電壓,UInt16,AB,0.1,0,V
+1,holdingRegisters,101,0,線電流,UInt16,AB,0.01,0,A
+1,holdingRegisters,102,0,總有功功率,Float32,CDAB,1,0,kW
+1,holdingRegisters,104,0,累計用電,UInt32,ABCD,0.1,0,kWh
+1,holdingRegisters,106,0,頻率,UInt16,AB,0.01,0,Hz
