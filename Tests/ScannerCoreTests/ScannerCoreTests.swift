@@ -214,8 +214,17 @@ func liveUDP() async throws {
     let port = try #require(listener.port?.rawValue)
 
     #expect(await NetScan.probe("127.0.0.1", port, timeout: 2, grabBanner: true) == .open("SSH-2.0-Test"))
+    var list = DiagnosticList()
+    list.name = "Loopback"
+    list.target = "127.0.0.1"
+    list.port = String(port)
+    let observed = await DiagnosticProbe.run(.service, list, .init())
+    #expect(observed.service == .passed)
+    #expect(observed.source == "127.0.0.1")
     listener.cancel()
     try await Task.sleep(for: .milliseconds(200))
+    let refused = await DiagnosticProbe.run(.service, list, .init())
+    #expect(refused.service == .failed)
     #expect(await NetScan.probe("127.0.0.1", port, timeout: 2) == .refused)
     #expect(await NetScan.pingSweep([IPv4.parse("127.0.0.1")!], wait: 0.5) == [IPv4.parse("127.0.0.1")!])
 }
