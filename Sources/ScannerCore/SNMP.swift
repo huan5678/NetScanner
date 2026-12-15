@@ -162,7 +162,7 @@ public final class SNMPClient: @unchecked Sendable {
     private func exchange(_ msg: [UInt8], isMine: ([UInt8]) throws -> Bool) throws -> [UInt8] {
         var buf = [UInt8](repeating: 0, count: 65535)
         for _ in 0...retries {
-            guard Darwin.send(fd, msg, msg.count, 0) == msg.count else { throw SNMPError.timeout }
+            guard DeviceGate.shared.ifOnline({ Darwin.send(fd, msg, msg.count, 0) }) == msg.count else { throw SNMPError.timeout }
             let deadline = Date().addingTimeInterval(timeout)
             while Date() < deadline {
                 let n = recv(fd, &buf, buf.count, 0)

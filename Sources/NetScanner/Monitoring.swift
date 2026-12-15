@@ -156,6 +156,10 @@ import UserNotifications
 
     func resume(sleep: Bool) {
         guard !retired, sleep ? sleeping : paused else { return }
+        guard online else {
+            if sleep { sleeping = false; paused = true }
+            return
+        }
         if sleep { sleeping = false } else { paused = false }
         currentRound = [:]
         now = Date()
@@ -167,8 +171,11 @@ import UserNotifications
         if paused { resume(sleep: false) } else { suspend(sleep: false) }
     }
 
+    var online: Bool { site.id == SiteCatalog.shared.currentID && SiteCatalog.shared.policy.online }
+
     private func start() {
         guard !retired, !frozen else { return }
+        guard online else { paused = true; return }
         if clock == nil {
             clock = Task { [weak self] in
                 while !Task.isCancelled {

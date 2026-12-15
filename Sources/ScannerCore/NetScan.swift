@@ -210,7 +210,7 @@ public enum NetScan {
         }
 
         for (i, ip) in ips.enumerated() {
-            send(ip, seq: UInt16(truncatingIfNeeded: i))
+            guard DeviceGate.shared.ifOnline({ send(ip, seq: UInt16(truncatingIfNeeded: i)) }) != nil else { return alive }
             if i % 32 == 31 { while receive(MSG_DONTWAIT) {} }   // 邊送邊收，避免接收緩衝區溢出
         }
         let deadline = Date().addingTimeInterval(wait)
@@ -232,7 +232,7 @@ public enum NetScan {
     /// TCP connect。所有 callback 都在同一個 serial queue，所以 `done` 不需要鎖。
     public static func probe(_ ip: String, _ port: UInt16, timeout: TimeInterval,
                              grabBanner: Bool = false, bannerWait: TimeInterval = 1) async -> ProbeResult {
-        guard let nwPort = NWEndpoint.Port(rawValue: port) else { return .timeout }
+        guard DeviceGate.shared.online, !Task.isCancelled, let nwPort = NWEndpoint.Port(rawValue: port) else { return .timeout }
         return await withCheckedContinuation { cont in
             let conn = NWConnection(host: NWEndpoint.Host(ip), port: nwPort, using: .tcp)
             let flags = ProbeFlags()
@@ -248,7 +248,7 @@ public enum NetScan {
                     flags.connected = true
                     guard grabBanner else { return finish(.open(nil)) }
                     if httpPorts.contains(port) {
-                        conn.send(content: Data("HEAD / HTTP/1.0\r\nHost: \(ip)\r\n\r\n".utf8), completion: .idempotent)
+                        DeviceGate.shared.ifOnline { conn.send(content: Data("HEAD / HTTP/1.0\r\nHost: \(ip)\r\n\r\n".utf8), completion: .idempotent) }
                     }
                     conn.receive(minimumIncompleteLength: 1, maximumLength: 1024) { data, _, _, _ in
                         finish(.open(data.flatMap(summarize)))
@@ -261,7 +261,7 @@ public enum NetScan {
                 }
             }
             probeQueue.asyncAfter(deadline: .now() + timeout) { if !flags.connected { finish(.timeout) } }
-            conn.start(queue: probeQueue)
+            if DeviceGate.shared.ifOnline({ conn.start(queue: probeQueue) }) == nil { finish(.timeout) }
         }
     }
 
@@ -361,6 +361,7 @@ public enum NetScan {
     public static func hostName(_ ip: UInt32) async -> String? {
         await withCheckedContinuation { c in
             DispatchQueue.global().async {
+                guard DeviceGate.shared.online else { return c.resume(returning: nil) }
                 var addr = sockaddr_in()
                 addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
                 addr.sin_family = sa_family_t(AF_INET)
@@ -384,6 +385,7 @@ public enum NetScan {
                             concurrency: Int = 256) -> AsyncStream<ScanEvent> {
         AsyncStream { cont in
             let task = Task {
+                guard DeviceGate.shared.online else { return cont.finish() }
                 let state = ScanState(cont)
                 let targets = Set(ips)
 

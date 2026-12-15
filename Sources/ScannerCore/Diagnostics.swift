@@ -257,7 +257,7 @@ public struct DiagnosticRecord: Codable, Identifiable, Sendable {
     }
 
     public func start(probe: @escaping Probe = { await DiagnosticProbe.run($0, $1, $2) }) {
-        guard selected.valid else { return }
+        guard DeviceGate.shared.online, selected.valid else { return }
         cancel()
         records = []
         evidence = .init()

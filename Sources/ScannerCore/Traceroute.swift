@@ -41,7 +41,8 @@ public enum Traceroute {
         let out: String = await withTaskCancellationHandler {
             await withCheckedContinuation { c in
                 Thread.detachNewThread {
-                    do { try box.process.run() } catch { return c.resume(returning: "") }
+                    guard DeviceGate.shared.online else { return c.resume(returning: "") }
+                    do { guard try box.start() else { return c.resume(returning: "") } } catch { return c.resume(returning: "") }
                     let data = pipe.fileHandleForReading.readDataToEndOfFile()
                     box.process.waitUntilExit()
                     c.resume(returning: String(decoding: data, as: UTF8.self))
@@ -56,7 +57,21 @@ public enum Traceroute {
     private final class ProcessBox: @unchecked Sendable {
         let process: Process
         init(_ p: Process) { process = p }
-        func terminate() { if process.isRunning { process.terminate() } }
+        private let lock = NSLock()
+        private var cancelled = false
+        func start() throws -> Bool {
+            try lock.withLock {
+                guard !cancelled, DeviceGate.shared.online else { return false }
+                try process.run()
+                return true
+            }
+        }
+        func terminate() {
+            lock.withLock {
+                cancelled = true
+                if process.isRunning { process.terminate() }
+            }
+        }
     }
 }
 

@@ -146,7 +146,9 @@ public final class PingMonitor: @unchecked Sendable {
         addr.sin_addr = in_addr(s_addr: ip.bigEndian)
         _ = pkt.withUnsafeBytes { raw in
             withUnsafePointer(to: &addr) {
-                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { sendto(fd, raw.baseAddress, raw.count, 0, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { address in
+                    DeviceGate.shared.ifOnline { sendto(fd, raw.baseAddress, raw.count, 0, address, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+                }
             }
         }
     }

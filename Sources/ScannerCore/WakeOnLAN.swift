@@ -24,6 +24,7 @@ public enum WakeOnLAN {
 
     /// 送到 255.255.255.255 和每個本機區網的廣播位址；macOS 的 255.255.255.255 只走預設介面，所以兩種都送
     public static func send(mac: String) throws {
+        try DeviceGate.shared.check(true, ticket: DeviceGate.shared.ticket)
         let pkt = try packet(mac: mac)
         let targets = [UInt32.max] + NetScan.onLinkNetworks().map { $0.net | ~$0.mask }
         let fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)

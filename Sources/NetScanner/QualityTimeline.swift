@@ -92,7 +92,7 @@ struct QualityMenu: View {
             }.frame(height: CGFloat(min(8, model.targets.count)) * 34)
             Divider()
             HStack {
-                Button(model.paused ? LocalizedStringKey("繼續") : "暫停") { model.togglePause() }.disabled(model.targets.isEmpty)
+                Button(model.paused ? LocalizedStringKey("繼續") : "暫停") { model.togglePause() }.disabled(!model.online).disabled(model.targets.isEmpty)
                 Button("查看事件") { show(2) }.buttonStyle(AccentButtonStyle())
                 Spacer()
                 Button("開啟主視窗") { show(1) }
@@ -212,7 +212,7 @@ struct QualityTimeline: View {
         VStack(alignment: .leading, spacing: 12) {
             PageHeading(command: "ping", title: String(localized: "連線品質")) {
                 Text(model.paused ? LocalizedStringKey("已暫停") : "\(model.targets.count) 台 · 每 \(Int(model.interval)) 秒").foregroundStyle(.secondary)
-                Button(model.paused ? LocalizedStringKey("繼續") : "暫停") { model.togglePause() }
+                Button(model.paused ? LocalizedStringKey("繼續") : "暫停") { model.togglePause() }.disabled(!model.online)
                     .buttonStyle(AccentButtonStyle()).disabled(model.targets.isEmpty)
             }
             QualityTabs(model: model)

@@ -24,7 +24,7 @@ struct DiagnosticsView: View {
                         model.start()
                     } label: {
                         Label(records.isEmpty ? LocalizedStringKey("開始檢查") : "重新檢查", systemImage: "play.fill")
-                    }.buttonStyle(AccentButtonStyle())
+                    }.buttonStyle(AccentButtonStyle()).disabled(!SiteCatalog.shared.policy.online)
                 }
             }
             HStack {
