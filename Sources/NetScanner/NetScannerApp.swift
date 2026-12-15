@@ -77,7 +77,7 @@ enum RomanInput {
 enum InputField { case range, ports }
 
 enum SidebarItem: Hashable {
-    case all, favorites, snapshots, local, routes, quality
+    case all, favorites, snapshots, local, routes, quality, diagnostics
     case host(String)   // 主機的 favoriteKey
 }
 
@@ -98,7 +98,10 @@ enum SidebarItem: Hashable {
     }
     var hosts: [UInt32: ScanHost] = [:]
 
+    let diagnostics: Diagnostics
+
     init(site: Site) {
+        diagnostics = Diagnostics(site: site)
         self.site = site
         devices = DeviceDirectory(siteID: site.id)
         #if QA
@@ -115,6 +118,7 @@ enum SidebarItem: Hashable {
 
     func retire() {
         retired = true
+        diagnostics.cancel()
         scanTask?.cancel()
         wakeTask?.cancel()
         for session in sessions.values {
@@ -497,6 +501,7 @@ struct ContentView: View {
         case .favorites: FavoritesView(model: model, search: search) { selection = .host($0) }
         case .local: LocalConnectionsView(model: local, search: search, refreshToken: localRefresh)
         case .routes: RoutesView(model: routes, search: search, refreshToken: localRefresh)
+        case .diagnostics: DiagnosticsView(model: model.diagnostics, site: model.site, search: search)
         case .quality: QualityView(model: quality, app: model, search: search, openHost: { selection = .host($0) }, showAll: { selection = .all })
         case .host(let key): HostPageView(model: model, key: key, search: search, showInspector: $showInspector).id(key)
         }
@@ -606,6 +611,7 @@ struct ContentView: View {
         case .local: "過濾程式、位址、port"
         case .routes: "過濾路由表"
         case .snapshots: "搜尋設備、IP 或 MAC"
+        case .diagnostics: "過濾檢查項目"
         case .quality: "過濾名稱、IP"
         case .host: "過濾這台的結果"
         default: "搜尋名稱、位置、標籤或 IP"
@@ -619,6 +625,7 @@ struct ContentView: View {
         case .favorites: String(localized: "我的最愛")
         case .local: String(localized: "本機連線")
         case .routes: String(localized: "本機路由")
+        case .diagnostics: String(localized: "網路診斷")
         case .quality: String(localized: "連線品質")
         case .host(let key): model.host(for: key).map { model.displayName($0) } ?? "NetScanner"
         }
@@ -630,7 +637,7 @@ struct ContentView: View {
             model.hosts.isEmpty ? (model.scanTask == nil ? String(localized: "尚未掃描") : model.status)
                 : String(localized: "\(model.hosts.count) 台 · \(model.openPortCount) 個開放 port")
         case .favorites: String(localized: "\(model.favorites.count) 台 · 依 MAC 記住")
-        case .snapshots: catalog.current.name
+        case .snapshots, .diagnostics: catalog.current.name
         case .local, .routes: ""
         case .quality: quality.paused ? String(localized: "已暫停") : String(localized: "\(quality.targets.count) 台 · 每 \(Int(quality.interval)) 秒")
         case .host(let key): model.host(for: key)?.ip ?? ""
@@ -668,6 +675,8 @@ struct SidebarView: View {
                     Label("連線品質", systemImage: "waveform.path.ecg")
                         .badge(quality.problemCount)
                         .tag(SidebarItem.quality)
+                    Label("網路診斷", systemImage: "point.3.connected.trianglepath.dotted")
+                        .tag(SidebarItem.diagnostics)
                 }
                 let favs = model.favorites.sorted { $0.value.ipValue < $1.value.ipValue }.filter { matches($0.value) }
                 if !favs.isEmpty {

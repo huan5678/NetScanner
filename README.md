@@ -74,6 +74,12 @@ Add the gateway, switch, and devices you want to track to **Favorites**, then op
 - **Port panel** shows ports mapped by the switch or inferred from unique interface names. Check the source in the inspector and use **Adjust layout** to match the chassis. Layouts are saved locally per site and device. Unmapped interfaces remain in **Table**.
 - **Needs attention** highlights link changes, read failures, errors and discards. Counts cover valid increments in the last five minutes. A dash means insufficient data. Event times indicate when NetScanner observed a change.
 
+### Which interface did the service use?
+
+Open **Network Diagnostics** and choose **Edit** or **New list**. Each site stores its own checklists. Set a single IPv4 target, an optional TCP port, an ICMP latency limit and an independent DNS name. No external destination is preconfigured. Offline lists skip the gateway check. Leave DNS blank to avoid using the system resolver.
+
+**Run checks** compares the default route with the selected target. A solid green line identifies a successful TCP connection whose local address matches exactly one interface. A dashed line shows a route estimate. Orange dots indicate insufficient evidence, including ambiguous VPN paths. TCP success confirms connection establishment only. Select a check for timing, criteria and suggestions, or export the current run as CSV. Diagnostics never change routes.
+
 ### A meter or PLC reading differs from the display
 
 After reading Holding or Input Registers, click **Compare formats**. Select a starting address in the upper table to compare four byte orders below. In this sample, `CC41 0000` gives **25.5** as a Float32 in **BADC** order. Check the device manual and display to confirm the intended format.

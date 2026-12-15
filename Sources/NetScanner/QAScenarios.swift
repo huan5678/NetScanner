@@ -136,6 +136,40 @@ import SwiftUI
         var session: HostSession { model.session(for: key) }
         func waitSession() async { while session.busy { try? await Task.sleep(for: .milliseconds(100)) } }
 
+        func diagnostics(_ scenario: Int) async {
+            let size = scenario == 2 ? NSSize(width: 1000, height: 600) : NSSize(width: 1230, height: 790)
+            deviceDemo(model, selection: selection, size: size, editing: false)
+            let model = model.diagnostics
+            var list = DiagnosticList()
+            list.name = "Plant A"
+            list.offline = false
+            list.target = "192.168.1.41"
+            list.dns = "hmi.plant.test"
+            list.port = "443"
+            model.select(list)
+            selection.wrappedValue = .diagnostics
+            try? await Task.sleep(for: .milliseconds(100))
+            model.start { check, _, current in
+                var d = current
+                switch check {
+                case .local:
+                    d.interfaces = [.init("en0","10.0.0.36","Wi-Fi"), .init("en5","192.168.1.36","USB Ethernet"), .init("utun4","172.20.0.6","VPN")]
+                case .gateway:
+                    d.tableAvailable = true
+                    d.gateways = ["en0 · 10.0.0.1"]
+                case .dns: d.resolved = scenario == 2 ? [] : ["192.168.1.41"]
+                case .route: d.routeDevice = "en5"
+                case .latency: d.latency = 4.2
+                case .service:
+                    d.service = .passed
+                    if scenario != 1 { d.source = "192.168.1.36" }
+                }
+                try? await Task.sleep(for: .milliseconds(12))
+                return d
+            }
+            while model.active != nil { try? await Task.sleep(for: .milliseconds(20)) }
+        }
+
         func decode(_ address: Int, wide: Bool, narrow: Bool = false) async {
             let size = narrow ? NSSize(width: 1000, height: 600) : NSSize(width: 1320, height: 820)
             deviceDemo(model, selection: selection, size: size, editing: false, hostPage: true)
@@ -748,6 +782,9 @@ import SwiftUI
             Scenario(id: "29b-templates-narrow", title: "點位範本窄視窗", expect: "仍可選擇設備及取消套用。") {
                 mainWindow()?.setContentSize(NSSize(width: 1000, height: 600))
             },
+            Scenario(id: "30a-path", title: "多網卡實測", expect: "預設 en0，實測 en5。") { await diagnostics(0) },
+            Scenario(id: "30b-unknown", title: "多網卡不確定", expect: "不將預設路由視為實測。") { await diagnostics(1) },
+            Scenario(id: "30c-dns", title: "窄視窗 DNS 失敗", expect: "名稱解析失敗，指定服務仍通過。") { await diagnostics(2) },
             Scenario(id: "26a-sites", title: "案場工作區：多個符合",
                      expect: "工具列顯示台中一廠，兩組設定檔符合相同網段，未自動切換。") {
                 model.namingSnapshot = false
