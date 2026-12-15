@@ -96,3 +96,40 @@ private func scan(_ count: Int, _ delta: Double, cancelled: Bool = false) -> Sca
     d.lossLimit = 50
     #expect(AcceptanceReport(input,d).count(.pass) == 1)
 }
+
+@Test func reportTranslatesStoredDiagnosticsWithoutChangingUserText() throws {
+    let legacy = ReportEvidence.Reading("本機介面 · 使用中的 IPv4 介面", value: 2, unit: "ms",
+                                        status: .passed, time: reportDate)
+    let neutral = ReportEvidence.Reading("", value: 1, unit: "ms", status: .skipped,
+                                         time: reportDate, check: .gateway)
+    let evidence = ReportEvidence(siteID: reportSite.id, kind: .diagnostics, source: "192.168.1.1",
+                                  time: reportDate, readings: [legacy, neutral])
+    let saved = try JSONEncoder().encode(evidence)
+    let decoded = try JSONDecoder().decode(ReportEvidence.self, from: saved)
+    #expect(decoded.readings[0].check == nil)
+    #expect(decoded.readings[1].check == .gateway)
+    let input = ReportInput(site: reportSite, snapshots: [], evidence: [decoded], history: .init())
+    var draft = input.initial()
+    draft.sections = [.diagnostics]
+    draft.project = "台中 / Line 1"
+    draft.note = "本機介面 · 使用中的 IPv4 介面"
+    let report = AcceptanceReport(input, draft)
+    let table = try #require(report.tables.first)
+    #expect(table.rows[0][0] == DiagnosticCheck.local.title + " · " + String(localized: "使用中的 IPv4 介面"))
+    #expect(table.rows[1][0] == DiagnosticCheck.gateway.title + " · " + String(localized: "離線案場"))
+    #expect(report.project == draft.project && report.note == draft.note)
+    #expect(report.overall == .missing)
+}
+
+@Test func reportLocalizesProtocolCaptionsAndPreservesLabels() {
+    let label = "L1 · 電壓"
+    let meter = ReportEvidence(siteID: reportSite.id, kind: .modbus,
+        source: "192.168.1.1 · Unit 1 · holdingRegisters", time: reportDate,
+        readings: [.init(label, value: 230.5, unit: "V", time: reportDate)])
+    let input = ReportInput(site: reportSite, snapshots: [], evidence: [meter], history: .init())
+    let report = AcceptanceReport(input, input.initial())
+    #expect(meter.displaySource.hasSuffix(String(localized: "保持暫存器")))
+    #expect(report.tables.first?.rows.first?.first == label)
+    #expect(!report.tables.contains { $0.source.contains("192.168.1.1") })
+    #expect(report.tables.first?.source.contains("holdingRegisters") == false)
+}

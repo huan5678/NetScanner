@@ -118,6 +118,8 @@ Select the site in the toolbar. Save scan snapshots and use **Save for report** 
 
 Open **Acceptance report**, choose the before and after snapshots, results and sections, then edit the criteria. A single snapshot is sufficient for an inventory. Missing observations, incomplete comparisons and unfinished manual checks cannot pass. Select a Modbus point and set the limits in its displayed unit.
 
+Preview and PDF labels follow the active app language, including results saved in another language. Project names, device aliases, snapshot names and field notes keep their original text.
+
 Choose **Review redactions** before saving the PDF. IP addresses, MAC addresses and device names are hidden by default. Verify the inspector name, project, custom text, notes and any logo yourself. Do not enter credentials. The report reads no connection secrets from Keychain. Saved source records remain local and unredacted.
 
 ## Tools and shortcuts

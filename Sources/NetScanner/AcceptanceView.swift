@@ -74,7 +74,7 @@ struct AcceptanceView: View {
                             Text("客戶版預覽").font(.headline)
                             if current != nil { Text("\(pageCount) 頁").foregroundStyle(.secondary) }
                             Spacer()
-                            Text(verbatim: model.site.name).foregroundStyle(.secondary)
+                            Text(verbatim: input.site.name).foregroundStyle(.secondary)
                         }
                         if let current { ReportPreview(data: current) }
                         else if error.isEmpty && valid { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
@@ -156,7 +156,7 @@ struct AcceptanceView: View {
             })) {
                 Text("未選取").tag(UUID?.none)
                 ForEach(input.evidence.filter { $0.kind == kind }) { item in
-                    Text(verbatim: item.source + " · " + item.time.formatted(date: .numeric, time: .standard)).tag(Optional(item.id))
+                    Text(verbatim: item.displaySource + " · " + item.time.formatted(date: .numeric, time: .standard)).tag(Optional(item.id))
                 }
             }
         }

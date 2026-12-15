@@ -1,5 +1,23 @@
 import Foundation
 
+/// Match the running app, including when AppleLanguages overrides the Mac's region.
+public enum ReportLanguage {
+    public static var locale: Locale {
+        Locale(identifier: Bundle.main.preferredLocalizations.first ?? Locale.current.identifier)
+    }
+
+    // Earlier builds stored translated diagnostic titles. Match only known generated fields.
+    static func translations(_ key: String) -> Set<String> {
+        var values: Set<String> = [key]
+        for language in Bundle.main.localizations {
+            guard let path = Bundle.main.path(forResource: language, ofType: "lproj"),
+                  let bundle = Bundle(path: path) else { continue }
+            values.insert(bundle.localizedString(forKey: key, value: key, table: nil))
+        }
+        return values
+    }
+}
+
 /// Only presentation data crosses this boundary. Never serialize a host session, configuration or protocol response.
 public struct ReportEvidence: Codable, Identifiable, Sendable {
     public enum Kind: String, Codable, CaseIterable, Sendable {
@@ -14,11 +32,13 @@ public struct ReportEvidence: Codable, Identifiable, Sendable {
     }
     public struct Reading: Codable, Sendable {
         public let label: String
+        public let check: DiagnosticCheck?
         public let value: Double?
         public let unit: String
         public let status: DiagnosticStatus?
         public let time: Date
-        public init(_ label: String, value: Double?, unit: String = "", status: DiagnosticStatus? = nil, time: Date) {
+        public init(_ label: String, value: Double?, unit: String = "", status: DiagnosticStatus? = nil, time: Date, check: DiagnosticCheck? = nil) {
+            self.check = check
             self.label = label
             self.value = value?.isFinite == true ? value : nil
             self.unit = unit
@@ -26,6 +46,50 @@ public struct ReportEvidence: Codable, Identifiable, Sendable {
             self.time = time
         }
     }
+    public var displaySource: String {
+        let parts = source.components(separatedBy: " · ")
+        switch kind {
+        case .traffic where parts.count == 3 && parts[1] == "IF-MIB" && parts[2] == "5 min":
+            return parts[0] + " · IF-MIB · " + String(localized: "5 分鐘")
+        case .modbus where parts.count == 3:
+            guard let table = ModbusTable(rawValue: parts[2]) else { return source }
+            let title = switch table {
+            case .holdingRegisters: String(localized: "保持暫存器")
+            case .inputRegisters: String(localized: "輸入暫存器")
+            case .coils: String(localized: "線圈")
+            case .discreteInputs: String(localized: "離散輸入")
+            }
+            return parts[0] + " · " + parts[1].replacingOccurrences(of: "Unit ", with: "Unit ID ") + " · " + title
+        default: return source
+        }
+    }
+
+    public func displayLabel(_ reading: Reading) -> String {
+        if kind == .traffic && reading.label.hasPrefix("ifIndex ") {
+            return String(localized: "介面索引") + " " + reading.label.dropFirst(8)
+        }
+        guard kind == .diagnostics else { return reading.label }
+        var condition = reading.label
+        let check: DiagnosticCheck
+        if let stored = reading.check {
+            check = stored
+        } else {
+            let parts = condition.components(separatedBy: " · ")
+            guard let title = parts.first, parts.count > 1,
+                  let known = DiagnosticCheck.allCases.first(where: { ReportLanguage.translations($0.titleKey).contains(title) }) else {
+                return condition
+            }
+            check = known
+            condition = parts.dropFirst().joined(separator: " · ")
+        }
+        switch check {
+        case .local: condition = String(localized: "使用中的 IPv4 介面")
+        case .gateway: condition = reading.status == .skipped ? String(localized: "離線案場") : String(localized: "預設路由")
+        default: break
+        }
+        return check.title + " · " + condition
+    }
+
     public let id: UUID
     public let siteID: String
     public let kind: Kind
@@ -144,7 +208,11 @@ public struct ReportInput: Sendable {
     public let evidence: [ReportEvidence]
     public let history: QualityHistory
     public init(site: Site, snapshots: [ScanSnapshot], evidence: [ReportEvidence], history: QualityHistory) {
-        self.site = site
+        var displaySite = site
+        if site.id == Site.legacyID && ReportLanguage.translations("預設案場").contains(site.name) {
+            displaySite.name = String(localized: "預設案場")
+        }
+        self.site = displaySite
         self.snapshots = snapshots.filter { $0.siteID == site.id }.sorted { $0.time < $1.time }
         self.evidence = evidence.filter { $0.siteID == site.id }.sorted { $0.time > $1.time }
         self.history = history
@@ -230,14 +298,20 @@ public struct AcceptanceReport: Sendable {
         let filter = ReportFilter(input: input, draft: d)
         let clean = filter.clean
         let clock = DateFormatter()
-        clock.locale = Locale(identifier: "en_US_POSIX")
-        clock.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        let locale = ReportLanguage.locale
+        clock.locale = locale
+        clock.setLocalizedDateFormatFromTemplate("yMMMd")
+        let reportDate = clock.string(from: d.date)
+        clock.setLocalizedDateFormatFromTemplate("yMdjmmss")
         func stamp(_ t: Date) -> String { clock.string(from: t) }
-        func number(_ value: Double) -> String { String(value).replacingOccurrences(of: #"\.0$"#, with: "", options: .regularExpression) }
+        func number(_ value: Double) -> String {
+            let text = String(value).replacingOccurrences(of: #"\.0$"#, with: "", options: .regularExpression)
+            return text.replacingOccurrences(of: ".", with: locale.decimalSeparator ?? ".")
+        }
         project = clean(d.project)
         site = clean(input.site.name)
         engineer = clean(d.engineer)
-        date = d.date.formatted(date: .numeric, time: .omitted)
+        date = reportDate
         note = clean(d.note)
         var results: [Check] = [], details: [Table] = []
         let old = input.snapshots.first { $0.id == d.before }
@@ -265,7 +339,7 @@ public struct AcceptanceReport: Sendable {
             check(.inventory, source, current.map { String($0.hosts.count) } ?? "—", "≥ \(d.minDevices)",
                   current.flatMap { $0.limited || $0.targets.isEmpty ? nil : $0.hosts.count >= d.minDevices })
             if let current {
-                table(.inventory, source, [ReportMask.name.title,"IP","MAC", "Port"],
+                table(.inventory, source, [ReportMask.name.title,"IP","MAC", String(localized: "連接埠")],
                       current.hosts.map {
                           [deviceName($0), address($0), d.masks.contains(.mac) && $0.mac != nil ? "•••" : clean($0.mac ?? "—"),
                            $0.services.joined(separator: ", ")]
@@ -294,7 +368,7 @@ public struct AcceptanceReport: Sendable {
             let samples = spans.reduce(0) { $0 + $1.count }
             let replies = spans.reduce(0) { $0 + $1.replies }
             let loss = samples > 0 ? 100 * Double(samples - replies) / Double(samples) : nil
-            check(.quality, qualitySource, loss.map { String(format: "%.3f%%", $0) + "\n(n=\(samples))" } ?? "—",
+            check(.quality, qualitySource, loss.map { String(format: "%.3f%%", locale: locale, $0) + "\n" + String(localized: "\(samples) 筆取樣") } ?? "—",
                   String(localized: "掉封包") + " ≤ \(number(d.lossLimit))%", loss.map { $0 <= d.lossLimit })
         }
         chartSource = clean(qualitySource)
@@ -306,7 +380,7 @@ public struct AcceptanceReport: Sendable {
                 continue
             }
             let readings = source.readings
-            let caption = source.source + " · " + stamp(source.time)
+            let caption = source.displaySource + " · " + stamp(source.time)
             let values = readings.compactMap(\.value)
             func measured(_ r: ReportEvidence.Reading) -> String {
                 r.value.map { number($0) + " " + r.unit } ?? "—"
@@ -330,7 +404,7 @@ public struct AcceptanceReport: Sendable {
                 } else { check(section, caption, "—", "—", nil) }
             }
             table(section, caption, [String(localized: "名稱"),String(localized: "採樣時間"),String(localized: "結果"),String(localized: "狀態")],
-                  readings.map { [$0.label, stamp($0.time), measured($0), $0.status?.title ?? "—"] })
+                  readings.map { [source.displayLabel($0), stamp($0.time), measured($0), $0.status?.title ?? "—"] })
         }
         for item in d.manual {
             let incomplete = [item.title,item.condition,item.result].contains { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }

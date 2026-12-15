@@ -35,16 +35,18 @@ public struct DiagnosticList: Codable, Identifiable, Equatable, Sendable {
 public enum DiagnosticCheck: Int, CaseIterable, Codable, Sendable {
     case local, gateway, dns, route, latency, service
 
-    public var title: String {
+    var titleKey: String {
         switch self {
-        case .local: String(localized: "本機介面")
-        case .gateway: String(localized: "預設閘道")
-        case .dns: String(localized: "DNS 解析")
-        case .route: String(localized: "目標路徑")
-        case .latency: String(localized: "往返延遲")
-        case .service: String(localized: "指定服務")
+        case .local: "本機介面"
+        case .gateway: "預設閘道"
+        case .dns: "DNS 解析"
+        case .route: "目標路徑"
+        case .latency: "往返延遲"
+        case .service: "指定服務"
         }
     }
+
+    public var title: String { NSLocalizedString(titleKey, comment: "") }
 
     public func condition(_ list: DiagnosticList) -> String {
         switch self {

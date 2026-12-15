@@ -41,8 +41,8 @@ struct DiagnosticsView: View {
                     SaveEvidenceButton(archive: archive) {
                         ReportEvidence(siteID: site.id, kind: .diagnostics, source: list.target,
                                        time: records[0].time, readings: records.map {
-                            .init($0.id.title + " · " + $0.condition, value: Double($0.milliseconds),
-                                  unit: "ms", status: $0.status, time: $0.time)
+                            .init([.local, .gateway].contains($0.id) ? "" : $0.condition, value: Double($0.milliseconds),
+                                  unit: "ms", status: $0.status, time: $0.time, check: $0.id)
                         }, dnsName: list.dns)
                     }
                 }

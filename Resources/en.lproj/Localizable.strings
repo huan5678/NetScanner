@@ -957,3 +957,10 @@
 "上限" = "Maximum";
 "下限" = "Minimum";
 "%lld 頁" = "%lld pages";
+"5 分鐘" = "5 minutes";
+"保持暫存器" = "Holding registers";
+"輸入暫存器" = "Input registers";
+"線圈" = "Coils";
+"離散輸入" = "Discrete inputs";
+"連接埠" = "Ports";
+"%lld 筆取樣" = "Samples: %lld";
