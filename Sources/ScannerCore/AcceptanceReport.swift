@@ -1,0 +1,347 @@
+import Foundation
+
+/// Only presentation data crosses this boundary. Never serialize a host session, configuration or protocol response.
+public struct ReportEvidence: Codable, Identifiable, Sendable {
+    public enum Kind: String, Codable, CaseIterable, Sendable {
+        case diagnostics, traffic, modbus
+        public var title: String {
+            switch self {
+            case .diagnostics: String(localized: "網路診斷")
+            case .traffic: String(localized: "介面健康")
+            case .modbus: "Modbus"
+            }
+        }
+    }
+    public struct Reading: Codable, Sendable {
+        public let label: String
+        public let value: Double?
+        public let unit: String
+        public let status: DiagnosticStatus?
+        public let time: Date
+        public init(_ label: String, value: Double?, unit: String = "", status: DiagnosticStatus? = nil, time: Date) {
+            self.label = label
+            self.value = value?.isFinite == true ? value : nil
+            self.unit = unit
+            self.status = status
+            self.time = time
+        }
+    }
+    public let id: UUID
+    public let siteID: String
+    public let kind: Kind
+    public let source: String
+    public let time: Date
+    public let readings: [Reading]
+    public let dnsName: String?
+
+    public init(siteID: String, kind: Kind, source: String, time: Date, readings: [Reading], dnsName: String? = nil) {
+        id = UUID()
+        self.siteID = siteID
+        self.kind = kind
+        self.source = source
+        self.time = time
+        self.readings = readings
+        self.dnsName = dnsName
+    }
+}
+
+public struct EvidenceArchive: Sendable {
+    private let folder: URL
+    private let siteID: String
+    public init(base: URL, siteID: String) {
+        self.siteID = siteID
+        folder = base.appendingPathComponent(Data(siteID.utf8).base64EncodedString().replacingOccurrences(of: "/", with: "_"))
+    }
+    public func save(_ item: ReportEvidence) throws {
+        guard item.siteID == siteID else { throw SnapshotError.wrongSite }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try JSONEncoder().encode(item).write(to: folder.appendingPathComponent(item.id.uuidString + ".json"), options: .atomic)
+    }
+    public func load() throws -> [ReportEvidence] {
+        guard FileManager.default.fileExists(atPath: folder.path) else { return [] }
+        return try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "json" }.map { url -> ReportEvidence in
+                let item = try JSONDecoder().decode(ReportEvidence.self, from: Data(contentsOf: url))
+                guard item.siteID == siteID else { throw SnapshotError.wrongSite }
+                return item
+            }.sorted { $0.time > $1.time }
+    }
+}
+
+public enum ReportSection: CaseIterable, Sendable {
+    case inventory, changes, quality, diagnostics, traffic, modbus, issues
+    public var title: String {
+        switch self {
+        case .inventory: String(localized: "設備清單")
+        case .changes: String(localized: "快照差異")
+        case .quality: String(localized: "連線品質")
+        case .diagnostics: ReportEvidence.Kind.diagnostics.title
+        case .traffic: ReportEvidence.Kind.traffic.title
+        case .modbus: "Modbus"
+        case .issues: String(localized: "異常與待辦")
+        }
+    }
+}
+
+public enum ReportMask: CaseIterable, Sendable {
+    case ip, mac, name, engineer
+    public var title: String {
+        switch self {
+        case .ip: String(localized: "IP 位址")
+        case .mac: String(localized: "MAC 位址")
+        case .name: String(localized: "設備名稱")
+        case .engineer: String(localized: "檢測人員")
+        }
+    }
+}
+
+public enum ReportVerdict: CaseIterable, Sendable {
+    case pass, fail, missing
+    public var title: String {
+        switch self {
+        case .pass: String(localized: "通過")
+        case .fail: String(localized: "未通過")
+        case .missing: String(localized: "缺資料")
+        }
+    }
+}
+
+public struct ManualCheck: Identifiable, Equatable, Sendable {
+    public let id = UUID()
+    public var title = ""
+    public var condition = ""
+    public var result = ""
+    public var verdict = ReportVerdict.missing
+    public var time = Date()
+    public init() {}
+}
+
+public struct ReportDraft: Equatable, Sendable {
+    public var project = ""
+    public var engineer = ""
+    public var date = Date()
+    public var note = ""
+    public var sections = Set(ReportSection.allCases)
+    public var masks: Set<ReportMask> = [.ip,.mac,.name]
+    public var before: UUID?
+    public var after: UUID?
+    public var sources: [ReportEvidence.Kind: UUID] = [:]
+    public var qualityIP: UInt32?
+    public var minDevices = 1
+    public var maxMissing = 0
+    public var lossLimit = 1.0
+    public var maxErrors = 0
+    public var point = 0
+    public var lower = 210.0
+    public var upper = 240.0
+    public var manual: [ManualCheck] = []
+    public init() {}
+}
+
+public struct ReportInput: Sendable {
+    public let site: Site
+    public let snapshots: [ScanSnapshot]
+    public let evidence: [ReportEvidence]
+    public let history: QualityHistory
+    public init(site: Site, snapshots: [ScanSnapshot], evidence: [ReportEvidence], history: QualityHistory) {
+        self.site = site
+        self.snapshots = snapshots.filter { $0.siteID == site.id }.sorted { $0.time < $1.time }
+        self.evidence = evidence.filter { $0.siteID == site.id }.sorted { $0.time > $1.time }
+        self.history = history
+    }
+    public func initial() -> ReportDraft {
+        var draft = ReportDraft()
+        draft.project = site.name
+        draft.after = snapshots.last?.id
+        draft.before = snapshots.dropLast().last?.id
+        draft.qualityIP = history.spans.keys.sorted().first
+        for kind in ReportEvidence.Kind.allCases {
+            draft.sources[kind] = evidence.first { $0.kind == kind }?.id
+        }
+        return draft
+    }
+}
+
+public struct ReportFilter {
+    private let literals: [String]
+    private let patterns: [NSRegularExpression]
+    public let examples: [ReportMask: String]
+    public init(input: ReportInput, draft: ReportDraft) {
+        let devices = input.snapshots.filter { $0.id == draft.after || $0.id == draft.before }
+            .sorted { $0.time > $1.time }.flatMap(\.hosts)
+        var values = Set<String>()
+        if draft.masks.contains(.name) {
+            for name in input.evidence.compactMap(\.dnsName) { values.insert(name) }
+            for host in input.snapshots.flatMap(\.hosts) {
+                if let alias = host.alias { values.insert(alias) }
+                if let name = host.name { values.insert(name) }
+            }
+        }
+        if draft.masks.contains(.engineer) { values.insert(draft.engineer) }
+        literals = values.filter { !$0.isEmpty }.sorted { $0.count > $1.count }
+        var regex: [NSRegularExpression] = []
+        if draft.masks.contains(.ip) {
+            regex.append(try! NSRegularExpression(pattern: #"(?<![0-9])(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?![0-9])"#))
+        }
+        if draft.masks.contains(.mac) {
+            regex.append(try! NSRegularExpression(pattern: #"(?i)(?<![a-f0-9])(?:[a-f0-9]{2}[:-]?){5}[a-f0-9]{2}(?![a-f0-9])"#))
+        }
+        patterns = regex
+        let fallbackIP = input.evidence.first(where: { draft.sources[$0.kind] == $0.id })?.source.components(separatedBy: " · ").first
+        examples = [.ip: devices.first?.ip ?? draft.qualityIP.map(IPv4.string) ?? fallbackIP ?? "—",
+                    .mac: devices.compactMap(\.mac).first ?? "—",
+                    .name: devices.first?.displayName ?? "—", .engineer: draft.engineer]
+    }
+    public func clean(_ raw: String) -> String {
+        var text = raw
+        for literal in literals {
+            text = text.replacingOccurrences(of: literal, with: "•••", options: .caseInsensitive)
+        }
+        for regex in patterns {
+            text = regex.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "•••")
+        }
+        return text
+    }
+}
+
+/// The PDF renderer receives no original host/session objects.
+public struct AcceptanceReport: Sendable {
+    public struct Check: Sendable {
+        public let title, source, measured, condition: String
+        public let verdict: ReportVerdict
+    }
+    public struct Table: Sendable {
+        public let title, source: String
+        public let headers: [String]
+        public let rows: [[String]]
+    }
+    public let project, site, engineer, date, note: String
+    public let checks: [Check]
+    public let tables: [Table]
+    public let chart: [QualityHistory.Span]
+    public let chartSource: String
+    public func count(_ status: ReportVerdict) -> Int { checks.filter { $0.verdict == status }.count }
+    public var overall: ReportVerdict {
+        if count(.fail) > 0 { return .fail }
+        return checks.isEmpty || count(.missing) > 0 ? .missing : .pass
+    }
+
+    public init(_ input: ReportInput, _ d: ReportDraft) {
+        let filter = ReportFilter(input: input, draft: d)
+        let clean = filter.clean
+        let clock = DateFormatter()
+        clock.locale = Locale(identifier: "en_US_POSIX")
+        clock.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        func stamp(_ t: Date) -> String { clock.string(from: t) }
+        func number(_ value: Double) -> String { String(value).replacingOccurrences(of: #"\.0$"#, with: "", options: .regularExpression) }
+        project = clean(d.project)
+        site = clean(input.site.name)
+        engineer = clean(d.engineer)
+        date = d.date.formatted(date: .numeric, time: .omitted)
+        note = clean(d.note)
+        var results: [Check] = [], details: [Table] = []
+        let old = input.snapshots.first { $0.id == d.before }
+        let current = input.snapshots.first { $0.id == d.after }
+        let missing = ReportVerdict.missing
+        func check(_ section: ReportSection, _ source: String, _ measured: String, _ condition: String, _ pass: Bool?) {
+            results.append(Check(title: section.title, source: clean(source), measured: clean(measured),
+                                 condition: clean(condition), verdict: pass.map { $0 ? .pass : .fail } ?? missing))
+        }
+        func table(_ section: ReportSection, _ source: String, _ headers: [String], _ rows: [[String]], sanitized: Bool = false) {
+            guard !rows.isEmpty else { return }
+            details.append(Table(title: section.title, source: clean(source), headers: headers, rows: sanitized ? rows : rows.map { $0.map(clean) }))
+        }
+        var ids = [String:Int]()
+        for device in (current?.hosts ?? []) + (old?.hosts ?? []) {
+            let key = device.mac ?? device.ip
+            if ids[key] == nil { ids[key] = ids.count + 1 }
+        }
+        func deviceName(_ h: SnapshotHost) -> String {
+            d.masks.contains(.name) ? "#" + String(ids[h.mac ?? h.ip] ?? 0) : clean(h.displayName)
+        }
+        func address(_ h: SnapshotHost) -> String { d.masks.contains(.ip) ? "•••" : clean(h.ip) }
+        if d.sections.contains(.inventory) {
+            let source = current.map { $0.name + " · " + stamp($0.time) } ?? "—"
+            check(.inventory, source, current.map { String($0.hosts.count) } ?? "—", "≥ \(d.minDevices)",
+                  current.flatMap { $0.limited || $0.targets.isEmpty ? nil : $0.hosts.count >= d.minDevices })
+            if let current {
+                table(.inventory, source, [ReportMask.name.title,"IP","MAC", "Port"],
+                      current.hosts.map {
+                          [deviceName($0), address($0), d.masks.contains(.mac) && $0.mac != nil ? "•••" : clean($0.mac ?? "—"),
+                           $0.services.joined(separator: ", ")]
+                      }, sanitized: true)
+            }
+        }
+        if d.sections.contains(.changes) {
+            let condition = String(localized: "未再出現") + " ≤ \(d.maxMissing)"
+            if let old, let current, old.time < current.time, let changes = try? old.differences(to: current) {
+                let removed = changes.filter { $0.kind == .missing }.count
+                let source = stamp(old.time) + "\n→ " + stamp(current.time)
+                let complete = old.comparable(to: current) && !old.targets.isEmpty && !changes.contains { $0.kind == .uncertain }
+                check(.changes, source, complete ? String(removed) : "—", condition, complete ? removed <= d.maxMissing : nil)
+                func cell(_ host: SnapshotHost?) -> String { host.map { deviceName($0) + " · " + address($0) } ?? "—" }
+                table(.changes, source, [String(localized: "狀態"),String(localized: "施工前"),String(localized: "完工")],
+                      changes.map { [$0.kind.title, cell($0.before), cell($0.after)] }, sanitized: true)
+            } else { check(.changes, "—", "—", condition, nil) }
+        }
+        let spans = d.qualityIP.flatMap { input.history.spans[$0] } ?? []
+        chart = d.sections.contains(.quality) ? spans : []
+        var qualitySource = "—"
+        if d.sections.contains(.quality) {
+            if let ip = d.qualityIP, let first = spans.first, let last = spans.last {
+                qualitySource = IPv4.string(ip) + " · " + stamp(first.start) + " → " + stamp(last.end)
+            }
+            let samples = spans.reduce(0) { $0 + $1.count }
+            let replies = spans.reduce(0) { $0 + $1.replies }
+            let loss = samples > 0 ? 100 * Double(samples - replies) / Double(samples) : nil
+            check(.quality, qualitySource, loss.map { String(format: "%.3f%%", $0) + "\n(n=\(samples))" } ?? "—",
+                  String(localized: "掉封包") + " ≤ \(number(d.lossLimit))%", loss.map { $0 <= d.lossLimit })
+        }
+        chartSource = clean(qualitySource)
+        for kind in ReportEvidence.Kind.allCases {
+            let section: ReportSection = kind == .modbus ? .modbus : kind == .traffic ? .traffic : .diagnostics
+            guard d.sections.contains(section) else { continue }
+            guard let source = input.evidence.first(where: { $0.kind == kind && $0.id == d.sources[kind] }) else {
+                check(section, "—", "—", "—", nil)
+                continue
+            }
+            let readings = source.readings
+            let caption = source.source + " · " + stamp(source.time)
+            let values = readings.compactMap(\.value)
+            func measured(_ r: ReportEvidence.Reading) -> String {
+                r.value.map { number($0) + " " + r.unit } ?? "—"
+            }
+            switch kind {
+            case .diagnostics:
+                let passed = readings.filter { $0.status == .passed }.count
+                let failure = readings.contains { $0.status == .failed || $0.status == .timeout }
+                check(section, caption, "\(passed)/\(readings.count)", String(localized: "全部通過"),
+                      failure ? false : !readings.isEmpty && passed == readings.count ? true : nil)
+            case .traffic:
+                let total = values.reduce(0,+)
+                let complete = !values.isEmpty && values.count == readings.count
+                check(section, caption, complete ? number(total) : "—", String(localized: "收發錯誤") + " ≤ \(d.maxErrors)",
+                      total > Double(d.maxErrors) ? false : complete ? true : nil)
+            case .modbus:
+                if readings.indices.contains(d.point) {
+                    let r = readings[d.point]
+                    check(section, caption + " · " + r.label, measured(r), "\(number(d.lower)) – \(number(d.upper)) \(r.unit)",
+                          r.value.map { $0 >= d.lower && $0 <= d.upper })
+                } else { check(section, caption, "—", "—", nil) }
+            }
+            table(section, caption, [String(localized: "名稱"),String(localized: "採樣時間"),String(localized: "結果"),String(localized: "狀態")],
+                  readings.map { [$0.label, stamp($0.time), measured($0), $0.status?.title ?? "—"] })
+        }
+        for item in d.manual {
+            let incomplete = [item.title,item.condition,item.result].contains { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            results.append(Check(title: clean(item.title), source: stamp(item.time), measured: clean(item.result),
+                                 condition: clean(item.condition), verdict: incomplete ? missing : item.verdict))
+        }
+        if d.sections.contains(.issues) {
+            table(.issues, "", [String(localized: "驗收項目"), String(localized: "狀態"), String(localized: "驗收條件")],
+                  results.filter { $0.verdict != .pass }.map { [$0.title,$0.verdict.title,$0.condition] })
+        }
+        checks = results
+        tables = details
+    }
+}
