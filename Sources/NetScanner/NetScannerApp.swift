@@ -90,7 +90,7 @@ enum RomanInput {
 enum InputField { case range, ports }
 
 enum SidebarItem: Hashable {
-    case all, favorites, snapshots, local, routes, quality, diagnostics
+    case all, favorites, snapshots, local, routes, quality, diagnostics, report
     case host(String)   // 主機的 favoriteKey
 }
 
@@ -99,6 +99,9 @@ enum SidebarItem: Hashable {
     let site: Site
     let devices: DeviceDirectory
     let archive: SnapshotArchive
+    let evidence: EvidenceArchive
+    var reportDraft: ReportDraft?
+    var reportLogo: NSImage?
     var capture: ScanSnapshot?
     var namingSnapshot = false
     var savedSnapshot: UUID?
@@ -122,6 +125,7 @@ enum SidebarItem: Hashable {
         #else
         let base = URL.applicationSupportDirectory.appendingPathComponent(Bundle.main.bundleIdentifier ?? "NetScanner")
         #endif
+        evidence = EvidenceArchive(base: base.appendingPathComponent("ReportEvidence"), siteID: site.id)
         archive = SnapshotArchive(siteID: site.id, base: base.appendingPathComponent("Snapshots"))
         range = UserDefaults.standard.string(forKey: site.key("scanRange")) ?? NetScan.localSubnet() ?? "192.168.1.1-254"
         portsText = UserDefaults.standard.string(forKey: site.key("scanPorts")) ?? ""
@@ -529,7 +533,8 @@ struct ContentView: View {
         case .favorites: FavoritesView(model: model, search: search) { selection = .host($0) }
         case .local: LocalConnectionsView(model: local, search: search, refreshToken: localRefresh)
         case .routes: RoutesView(model: routes, search: search, refreshToken: localRefresh)
-        case .diagnostics: DiagnosticsView(model: model.diagnostics, site: model.site, search: search)
+        case .report: AcceptanceView(model: model, quality: quality)
+        case .diagnostics: DiagnosticsView(model: model.diagnostics, site: model.site, search: search, archive: model.evidence)
         case .quality: QualityView(model: quality, app: model, search: search, openHost: { selection = .host($0) }, showAll: { selection = .all })
         case .host(let key): HostPageView(model: model, key: key, search: search, showInspector: $showInspector).id(key)
         }
@@ -573,7 +578,7 @@ struct ContentView: View {
             hostBusy: session?.busy ?? false,
             decoding: session?.modbus.preview != nil,
             editingDevice: host.map { model.deviceDraft?.matches($0) == true } ?? false,
-            hasHosts: !model.hosts.isEmpty && page != .snapshots,
+            hasHosts: !model.hosts.isEmpty && page != .snapshots && page != .report,
             hasFavorites: !model.favorites.isEmpty,
             isFavorite: host.map { model.favoriteKey(for: $0) != nil } ?? false,
             scan: { selection = .all; model.startScan() },
@@ -653,6 +658,7 @@ struct ContentView: View {
         case .favorites: String(localized: "我的最愛")
         case .local: String(localized: "本機連線")
         case .routes: String(localized: "本機路由")
+        case .report: String(localized: "工程驗收")
         case .diagnostics: String(localized: "網路診斷")
         case .quality: String(localized: "連線品質")
         case .host(let key): model.host(for: key).map { model.displayName($0) } ?? "NetScanner"
@@ -665,7 +671,7 @@ struct ContentView: View {
             model.hosts.isEmpty ? (model.scanTask == nil ? String(localized: "尚未掃描") : model.status)
                 : String(localized: "\(model.hosts.count) 台 · \(model.openPortCount) 個開放 port")
         case .favorites: String(localized: "\(model.favorites.count) 台 · 依 MAC 記住")
-        case .snapshots, .diagnostics: catalog.current.name
+        case .snapshots, .diagnostics, .report: catalog.current.name
         case .local, .routes: ""
         case .quality: quality.paused ? String(localized: "已暫停") : String(localized: "\(quality.targets.count) 台 · 每 \(Int(quality.interval)) 秒")
         case .host(let key): model.host(for: key)?.ip ?? ""
@@ -705,6 +711,8 @@ struct SidebarView: View {
                         .tag(SidebarItem.quality)
                     Label("網路診斷", systemImage: "point.3.connected.trianglepath.dotted")
                         .tag(SidebarItem.diagnostics)
+                    Label("工程驗收", systemImage: "doc.text.magnifyingglass")
+                        .tag(SidebarItem.report)
                 }
                 let favs = model.favorites.sorted { $0.value.ipValue < $1.value.ipValue }.filter { matches($0.value) }
                 if !favs.isEmpty {

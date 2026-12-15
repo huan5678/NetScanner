@@ -5,6 +5,7 @@ struct DiagnosticsView: View {
     @Bindable var model: Diagnostics
     let site: Site
     let search: String
+    let archive: EvidenceArchive
     @State private var draft: DiagnosticList?
     @State private var selected = DiagnosticCheck.route
     @State private var exportError = ""
@@ -36,6 +37,15 @@ struct DiagnosticsView: View {
                 Button("新增清單") { draft = DiagnosticList() }.disabled(busy)
                 Spacer()
                 if let record = records.first { Text(record.time.formatted(date: .omitted, time: .standard)).foregroundStyle(.secondary) }
+                if !busy && !records.isEmpty {
+                    SaveEvidenceButton(archive: archive) {
+                        ReportEvidence(siteID: site.id, kind: .diagnostics, source: list.target,
+                                       time: records[0].time, readings: records.map {
+                            .init([.local, .gateway].contains($0.id) ? "" : $0.condition, value: Double($0.milliseconds),
+                                  unit: "ms", status: $0.status, time: $0.time, check: $0.id)
+                        }, dnsName: list.dns)
+                    }
+                }
                 Button("匯出 CSV…") { export() }.disabled(busy || records.isEmpty)
             }
             HStack {

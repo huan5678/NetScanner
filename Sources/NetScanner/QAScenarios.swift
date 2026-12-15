@@ -9,6 +9,7 @@ import SwiftUI
     static let snapshotFolder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     static let showHistory = Notification.Name("QAShowSnapshotHistory")
     static var sidebarChanges = 0
+    static let reviewReport = Notification.Name("QAReviewReport")
     static let openSites = Notification.Name("QAOpenSites")
     static let selectFirstSNMPRow = Notification.Name("QASelectFirstSNMPRow")
     struct Scenario {
@@ -85,6 +86,10 @@ import SwiftUI
             var entry = ["id": prefix + sc.id, "title": sc.title, "expect": sc.expect, "image": file]
             if let d = defaultButtonTitle(), !d.isEmpty { entry["auto"] = "對話框的預設按鈕（Return）：\(d)" }
             manifest.append(entry)
+            if sc.id == "32c-redaction" {
+                NotificationCenter.default.post(name: reviewReport, object: nil)
+                try? await Task.sleep(for: .milliseconds(450))
+            }
             if quality.settings { quality.settings = false; try? await Task.sleep(for: .milliseconds(450)) }
             if quality.previewMenu { quality.previewMenu = false; try? await Task.sleep(for: .milliseconds(450)) }
             if model.namingSnapshot {
@@ -208,6 +213,96 @@ import SwiftUI
             quality.page = 1
             quality.selected = IPv4.parse("192.168.1.23")
             selection.wrappedValue = .quality
+        }
+
+        func reportDemo() async {
+            historyDemo()
+            // Localized sample input only. Real project names and notes are always entered by the user.
+            let examples: [String: (project: String, note: String, line: String)] = [
+                "zh-Hant": ("一號產線網路改善工程", "連線異常，請安排複測並補測電表。", "工程備註第"),
+                "zh-Hans": ("一号产线网络改造工程", "连接异常，请安排复测并补测电表。", "工程备注第"),
+                "en": ("Line 1 network upgrade", "Check connectivity again and record the meter reading.", "Field note"),
+                "ja": ("第1ラインのネットワーク改善工事", "接続を再確認し、電力計の測定値を記録してください。", "作業メモ"),
+                "ko": ("1호 라인 네트워크 개선 공사", "연결 상태를 다시 확인하고 전력계 측정값을 기록하세요.", "작업 메모")
+            ]
+            let example = examples[Bundle.main.preferredLocalizations.first ?? ""] ?? examples["zh-Hant"]!
+            mainWindow()?.setContentSize(NSSize(width: 1340, height: 860))
+            let t = quality.now
+            let hosts = (1...68).map { n -> SnapshotHost in
+                var h = ScanHost(ipValue: IPv4.parse("192.168.1.\(n)")!)
+                h.name = "internal-\(n).test"
+                h.mac = String(format: "02:FA:10:AB:CD:%02X", n)
+                h.ports = [OpenPort(port: 443, service: "HTTPS", banner: "private-banner")]
+                return SnapshotHost(h, alias: "控制站代號\(n)")
+            }
+            let before = ScanSnapshot(siteID: model.site.id, name: String(localized: "施工前"), time: t.addingTimeInterval(-21600),
+                                      targets: hosts.map { IPv4.parse($0.ip)! }, ports: [443], observed: Array(hosts.dropLast(2)))
+            let after = ScanSnapshot(siteID: model.site.id, name: String(localized: "完工"), time: t,
+                                     targets: hosts.map { IPv4.parse($0.ip)! }, ports: [443], observed: hosts)
+            try! await model.archive.save(before)
+            try! await model.archive.save(after)
+            let sample = ReportEvidence(siteID: model.site.id, kind: .traffic, source: "192.168.1.2 · IF-MIB · 5 min",
+                                        time: t, readings: [.init("ifIndex 1002", value: 0, time: t)])
+            try! model.evidence.save(sample)
+            let input = ReportInput(site: model.site, snapshots: [before,after], evidence: [sample], history: quality.history)
+            var d = input.initial()
+            d.project = example.project
+            d.engineer = "QA-Inspector-791"
+            d.masks.insert(.engineer)
+            d.minDevices = 68
+            d.qualityIP = IPv4.parse("192.168.1.23")
+            d.sections.remove(.diagnostics)
+            d.note = "控制站代號23 (192.168.1.23) · " + example.note
+            model.reportDraft = d
+            let env = ProcessInfo.processInfo.environment
+            if let folder = env["NETSCAN_QA_DIR"] {
+                func write(_ key: String) {
+                    let pdf = try! ReportPDF.render(AcceptanceReport(input, d), logo: nil)
+                    let name = (env["NETSCAN_QA_PREFIX"] ?? "") + key + ".pdf"
+                    try! pdf.write(to: URL(fileURLWithPath: folder).appendingPathComponent(name), options: .atomic)
+                }
+                write("report")
+                // Replay a legacy Traditional Chinese archive and a language-neutral reading together.
+                let diagnostic = ReportEvidence(siteID: model.site.id, kind: .diagnostics, source: "192.168.1.23",
+                    time: t, readings: [
+                        .init("本機介面 · 使用中的 IPv4 介面", value: 8, unit: "ms", status: .passed, time: t),
+                        .init("預設閘道 · 預設路由", value: 4, unit: "ms", status: .passed, time: t),
+                        .init("DNS 解析 · internal-23.test · IPv4 · 2 s", value: 10, unit: "ms", status: .passed, time: t),
+                        .init("192.168.1.23 · TCP 443 · 2 s", value: 12, unit: "ms", status: .passed, time: t, check: .service)
+                    ], dnsName: "internal-23.test")
+                let meter = ReportEvidence(siteID: model.site.id, kind: .modbus,
+                    source: "192.168.1.23 · Unit 1 · holdingRegisters", time: t,
+                    readings: [.init("100 · L1", value: 230.5, unit: "V", time: t)])
+                let mixed = ReportInput(site: model.site, snapshots: [before, after], evidence: [sample,diagnostic,meter], history: quality.history)
+                var switched = d
+                switched.sections.insert(.diagnostics)
+                switched.sources[.diagnostics] = diagnostic.id
+                switched.sources[.modbus] = meter.id
+                let decoded = try! JSONDecoder().decode(ReportEvidence.self, from: JSONEncoder().encode(diagnostic))
+                precondition(decoded.displayLabel(decoded.readings[0]).hasPrefix(DiagnosticCheck.local.title))
+                let data = try! ReportPDF.render(AcceptanceReport(mixed, switched), logo: nil)
+                let file = (env["NETSCAN_QA_PREFIX"] ?? "") + "switched.pdf"
+                try! data.write(to: URL(fileURLWithPath: folder).appendingPathComponent(file), options: .atomic)
+                if let path = env["NETSCAN_QA_LOGO"], let image = NSImage(contentsOfFile: path) {
+                    let logo = ReportPDF.rasterLogo(image)
+                    precondition(logo != nil)
+                    let data = try! ReportPDF.render(AcceptanceReport(input, d), logo: logo)
+                    let directory = URL(fileURLWithPath: folder)
+                    try! data.write(to: directory.appendingPathComponent((env["NETSCAN_QA_PREFIX"] ?? "") + "logo.pdf"))
+                    let panel = NSSavePanel()
+                    let filename = "cancel-" + UUID().uuidString + ".pdf"
+                    panel.directoryURL = directory
+                    panel.nameFieldStringValue = filename
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { panel.cancel(nil) }
+                    let saved = try! await ReportPDF.save(data, panel: panel, allowed: { true })
+                    precondition(!saved && !FileManager.default.fileExists(atPath: directory.appendingPathComponent(filename).path))
+                    print("QA report: logo rendered, cancel left no file")
+                }
+                d.before = nil
+                d.note += "\n" + (1...110).map { "\(example.line) \($0) · \(example.note) internal-23.test 02:FA:10:AB:CD:17 QA-Inspector-791" }.joined(separator: "\n")
+                write("long")
+            }
+            selection.wrappedValue = .report
         }
 
         func diagnostics(_ scenario: Int) async {
@@ -878,6 +973,14 @@ import SwiftUI
             Scenario(id: "31e-settings", title: "通知與保留期限", expect: "逐台選擇重要設備，提供清除入口。") {
                 historyDemo()
                 quality.settings = true
+            },
+            Scenario(id: "32a-report", title: "工程驗收", expect: "即時 PDF 預覽顯示缺資料與未通過。") { await reportDemo() },
+            Scenario(id: "32b-report-narrow", title: "窄視窗驗收", expect: "窄視窗可捲動與預覽。") {
+                mainWindow()?.setContentSize(NSSize(width: 1000, height: 600))
+            },
+            Scenario(id: "32c-redaction", title: "遮蔽核對", expect: "比對原始欄位與客戶版。") {
+                mainWindow()?.setContentSize(NSSize(width: 1340, height: 860))
+                NotificationCenter.default.post(name: reviewReport, object: nil)
             },
             Scenario(id: "26a-sites", title: "案場工作區：多個符合",
                      expect: "工具列顯示台中一廠，兩組設定檔符合相同網段，未自動切換。") {

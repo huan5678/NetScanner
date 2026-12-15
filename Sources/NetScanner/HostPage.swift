@@ -240,6 +240,7 @@ struct WalkRow: Identifiable {
     var format = ModbusFormat.uint16
     var wordSwap = false
     var rows: [ModbusFormat.Row] = []
+    private(set) var reportSample: (time: Date, ip: String)?
     private var lastRegs: [UInt16] = []
     private var lastStart = 0
     var preview: RegisterPreview?
@@ -324,6 +325,7 @@ struct WalkRow: Identifiable {
     }
 
     func read(ip: String) async {
+        reportSample = nil
         state = .running
         trend = nil
         do {
@@ -331,6 +333,7 @@ struct WalkRow: Identifiable {
             let c = try client(ip), table = table, unit = unit, start = start, count = count
             let regs = try await background { try c.read(table, unit: unit, start: UInt16(start), count: count) }
             lastRegs = regs
+            reportSample = (Date(), ip)
             lastStart = start
             lastTable = table
             lastUnit = unit
@@ -356,6 +359,7 @@ struct WalkRow: Identifiable {
 
     /// 每隔 pollInterval 重讀同一段位址，直到被停止；讀取失敗只記次數，不中斷
     func poll(ip: String) async {
+        reportSample = nil
         let started = Date()
         do {
             guard (0...65535).contains(start) else { throw ModbusError.invalid(String(localized: "位址要在 0～65535")) }
@@ -379,9 +383,11 @@ struct WalkRow: Identifiable {
                 // ponytail: 同一個 ModbusClient 會保持連線，斷線時下一次請求自動重連
                 if let regs = try? await background({ try c.read(table, unit: unit, start: UInt16(start), count: count)}) {
                     lastRegs = regs
+                    reportSample = (t, ip)
                     rows = fmt.pointRows(regs, start: start, wordSwap: swap, labels: definitions)
                     tr.record(t, regs: regs, rows: rows)
                 } else {
+                    reportSample = nil
                     tr.record(t, regs: nil, rows: nil)
                 }
                 trend = tr
@@ -600,6 +606,33 @@ struct HostPageView: View {
                     } else {
                         ToolStatus(state: state(s), hint: hint(h, s))
                             .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    if !s.busy && !editing {
+                        if s.step == .modbus, let sample = s.modbus.reportSample, !s.modbus.templatesOpen,
+                           sample.ip == h.ip, !s.modbus.rows.isEmpty {
+                            SaveEvidenceButton(archive: model.evidence) {
+                                let mb = s.modbus
+                                return ReportEvidence(siteID: model.site.id, kind: .modbus,
+                                    source: "\(sample.ip) · Unit \(mb.lastUnit) · \(mb.lastTable.rawValue)",
+                                    time: sample.time, readings: mb.rows.map { row in
+                                        let label = mb.labels[row.address]
+                                        let value = ModbusTrend.number(row).map { label?.apply($0) ?? $0 }
+                                        return .init("\(row.address) " + (label?.name ?? ""), value: value,
+                                                     unit: label?.unit ?? "", time: sample.time)
+                                    })
+                            }
+                        } else if s.step == .traffic, let time = s.traffic.history.health.lastAttempt,
+                                  s.traffic.reportIP == h.ip, !s.traffic.interfaces.isEmpty {
+                            SaveEvidenceButton(archive: model.evidence) {
+                                let health = s.traffic.history.health
+                                return ReportEvidence(siteID: model.site.id, kind: .traffic, source: h.ip + " · IF-MIB · 5 min",
+                                    time: time, readings: s.traffic.interfaces.map { item in
+                                        let errors = health.sum(item.index, .inErrors, .outErrors)
+                                        return .init("ifIndex \(item.index)", value: errors.map(Double.init),
+                                                     status: errors == nil ? .unset : nil, time: time)
+                                    })
+                            }
+                        }
                     }
                     if s.step == .modbus && !editing {
                         Button(s.modbus.templatesOpen ? LocalizedStringKey("結束比對") : "點位範本") { s.modbus.templatesOpen.toggle() }.disabled(s.busy)

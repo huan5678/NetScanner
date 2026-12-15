@@ -112,6 +112,16 @@ CSV v1 uses the exact sample header. Set `base` to 0 or 1. Address 101 with base
 
 </details>
 
+### Prepare a client acceptance report
+
+Select the site in the toolbar. Save scan snapshots and use **Save for report** on Network Diagnostics, Modbus or Traffic after a check. These copies are stored locally per site. Connection Quality uses the selected IP’s retained sampling intervals. Preview and export use local data without querying devices.
+
+Open **Acceptance report**, choose the before and after snapshots, results and sections, then edit the criteria. A single snapshot is sufficient for an inventory. Missing observations, incomplete comparisons and unfinished manual checks cannot pass. Select a Modbus point and set the limits in its displayed unit.
+
+Preview and PDF labels follow the active app language, including results saved in another language. Project names, device aliases, snapshot names and field notes keep their original text.
+
+Choose **Review redactions** before saving the PDF. IP addresses, MAC addresses and device names are hidden by default. Verify the inspector name, project, custom text, notes and any logo yourself. Do not enter credentials. The report reads no connection secrets from Keychain. Saved source records remain local and unredacted.
+
 ## Tools and shortcuts
 
 On a host page, use **⌘1–5** to select Port, SNMP, Modbus, Trace, or Traffic. **⌘Return** runs the selected tool. **⌥⌘I** toggles the inspector. Type the commands below in the **All Hosts** command bar.

@@ -6,6 +6,7 @@ import SwiftUI
 
 @Observable @MainActor final class TrafficStep {
     var interval = 5.0
+    private(set) var reportIP: String?
     enum Filter { case all, attention, up }
     var filter = Filter.all
     var panel = false
@@ -98,6 +99,7 @@ import SwiftUI
     func run(ip: String, creds: SNMPCredentials, deviceKey: String?) async {
         guard let host = IPv4.parse(ip) else { state = .failed(String(localized: "主機必須是 IPv4 位址")); return }
         let started = Date()
+        reportIP = nil
         isMonitoring = true
         defer { isMonitoring = false }
         state = .progress(String(localized: "讀取介面清單…"))
@@ -122,6 +124,7 @@ import SwiftUI
                 let reading = try? await background { try Traffic.sample(client, indexes: indexes, wide: wide) }
                 if Task.isCancelled { break }
                 history.record(reading)
+                reportIP = ip
                 if selected == nil || !interfaces.contains(where: { $0.index == selected }), let busiest = sorted().first {
                     selected = busiest.index
                 }
