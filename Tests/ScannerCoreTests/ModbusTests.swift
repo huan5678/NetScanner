@@ -7,6 +7,8 @@ final class FakeModbusServer: @unchecked Sendable {
     let port: UInt16
     private let listenFD: Int32
     private let lock = NSLock()
+    private var received: [UInt8] = []
+    var functions: [UInt8] { lock.withLock { received } }
     private var registers = (0..<100).map { UInt16($0 * 10) }
     private var coils = [Bool](repeating: false, count: 100)
 
@@ -48,6 +50,7 @@ final class FakeModbusServer: @unchecked Sendable {
             let len = Int(h[4]) << 8 | Int(h[5])
             var pdu = [UInt8](repeating: 0, count: len - 1)
             guard recv(c, &pdu, len - 1, MSG_WAITALL) == len - 1 else { return }
+            lock.withLock { received.append(pdu[0]) }
             let unit = h[6]
             if unit == 7 { continue }                              // 沒回應
             var reply = handle(pdu)

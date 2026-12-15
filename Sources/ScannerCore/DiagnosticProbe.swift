@@ -5,7 +5,7 @@ import Network
 public enum DiagnosticProbe {
     public static func run(_ check: DiagnosticCheck, _ list: DiagnosticList, _ evidence: DiagnosticEvidence) async -> DiagnosticEvidence {
         var data = evidence
-        guard list.valid, check.omission(list) == nil, !Task.isCancelled else { return data }
+        guard DeviceGate.shared.online, list.valid, check.omission(list) == nil, !Task.isCancelled else { return data }
         switch check {
         case .local:
             data.interfaces = interfaces(await Routes.services())
@@ -52,6 +52,7 @@ public enum DiagnosticProbe {
     private static func resolve(_ name: String) async -> [String]? {
         let stream = AsyncStream<[String]> { output in
             DispatchQueue.global(qos: .utility).async {
+                guard DeviceGate.shared.online else { return output.finish() }
                 var hints = addrinfo()
                 hints.ai_family = AF_INET
                 hints.ai_socktype = SOCK_STREAM
@@ -105,7 +106,7 @@ public enum DiagnosticProbe {
             }
             output.finish()
         }
-        conn.start(queue: .global(qos: .utility))
+        guard DeviceGate.shared.ifOnline({ conn.start(queue: .global(qos: .utility)) }) != nil else { return (.cancelled, nil) }
         defer { conn.cancel() }
         DispatchQueue.global().asyncAfter(deadline: .now() + 2) { output.finish() }
         for await response in stream { return response }

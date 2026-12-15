@@ -75,7 +75,7 @@ struct QualityView: View {
                     .labelsHidden()
                     .fixedSize()
                     Button("匯出 CSV") { exportCSV() }
-                    Button(model.paused ? LocalizedStringKey("繼續") : "暫停") { model.togglePause() }
+                    Button(model.paused ? LocalizedStringKey("繼續") : "暫停") { model.togglePause() }.disabled(!model.online)
                         .buttonStyle(AccentButtonStyle())
                 }
                 Text("預設監測我的最愛；在「所有主機」的指令列打 ping .40 再加一台。")

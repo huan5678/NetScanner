@@ -3,6 +3,7 @@ import SwiftUI
 /// 目前視窗能做的動作，給選單列用（選單項目會依目前頁面啟用或停用）
 struct ScanCommands {
     var page: SidebarItem
+    var online: Bool
     var scanning: Bool
     var hostBusy: Bool
     var decoding: Bool
@@ -46,14 +47,14 @@ struct AppCommands: Commands {
             } else {
                 Button("掃描網段") { c?.scan() }
                     .keyboardShortcut("r")
-                    .disabled(c == nil || c?.scanning == true)
+                    .disabled(c?.online != true || c?.scanning == true)
             }
             Button("直接連線到主機…") { c?.connect() }
                 .keyboardShortcut("k")
                 .disabled(c == nil)
             Button("重掃我的最愛") { c?.rescanFavorites() }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
-                .disabled(c?.hasFavorites != true || c?.scanning == true)
+                .disabled(c?.online != true || c?.hasFavorites != true || c?.scanning == true)
             Button("停止") { c?.stop() }
                 .keyboardShortcut(".")
                 .disabled(c?.scanning != true && c?.hostBusy != true)
@@ -62,7 +63,7 @@ struct AppCommands: Commands {
 
             Button("執行目前的工具") { c?.run() }
                 .keyboardShortcut(.return)
-                .disabled(c?.toolsEnabled != true || c?.hostBusy == true || c?.decoding == true)
+                .disabled(c?.online != true || c?.toolsEnabled != true || c?.hostBusy == true || c?.decoding == true)
 
             Divider()
 

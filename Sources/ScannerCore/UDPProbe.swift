@@ -54,7 +54,7 @@ extension NetScan {
         let connected = withUnsafePointer(to: &addr) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
         }
-        guard connected == 0, send(fd, payload, payload.count, 0) == payload.count else {
+        guard connected == 0, DeviceGate.shared.ifOnline({ send(fd, payload, payload.count, 0) }) == payload.count else {
             return errno == ECONNREFUSED ? .refused : .silent
         }
         var buf = [UInt8](repeating: 0, count: 2048)

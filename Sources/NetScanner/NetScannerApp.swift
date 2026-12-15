@@ -38,7 +38,7 @@ struct NetScannerApp: App {
     func applicationShouldTerminateAfterLastWindowClosed(_: NSApplication) -> Bool {
         !UserDefaults.standard.bool(forKey: "qualityMenu")
     }
-    func applicationWillTerminate(_: Notification) { Monitoring.shared.quality.stopMonitoring(); RomanInput.restore() }
+    func applicationWillTerminate(_: Notification) { SiteCatalog.shared.policy.revoke(); Monitoring.shared.quality.stopMonitoring(); RomanInput.restore() }
 }
 
 /// 我的最愛：key 為 `ScanHost.favoriteKey`（MAC，沒有才用 IP），存最後一次看到的主機資料到 UserDefaults
@@ -97,6 +97,7 @@ enum SidebarItem: Hashable {
 /// 整個視窗共用的狀態：網段、掃描結果、我的最愛、每台主機的步驟
 @Observable @MainActor final class AppModel {
     let site: Site
+    let policy = SiteCatalog.shared.policy
     let devices: DeviceDirectory
     let archive: SnapshotArchive
     let evidence: EvidenceArchive
@@ -131,6 +132,20 @@ enum SidebarItem: Hashable {
         portsText = UserDefaults.standard.string(forKey: site.key("scanPorts")) ?? ""
         favorites = Favorites.load(site)
         known = KnownDevices(keys: Set(UserDefaults.standard.stringArray(forKey: site.key("knownDevices")) ?? []))
+    }
+
+    func policyChanged() {
+        for session in sessions.values {
+            session.modbus.pendingWrite = nil
+            session.modbus.writeArmed = false
+        }
+        if !policy.online {
+            diagnostics.cancel()
+            scanTask?.cancel()
+            wakeTask?.cancel()
+            for session in sessions.values { session.stop() }
+            Monitoring.shared.quality.suspend(sleep: false)
+        }
     }
 
     func retire() {
@@ -212,7 +227,7 @@ enum SidebarItem: Hashable {
     /// 切換主機時保留每台的步驟結果
     func session(for key: String) -> HostSession {
         if let s = sessions[key] { return s }
-        let s = HostSession()
+        let s = HostSession(policy: policy)
         sessions[key] = s
         return s
     }
@@ -257,8 +272,17 @@ enum SidebarItem: Hashable {
 
     /// 送喚醒封包；知道 IP 就每 5 秒 ping 一次，最多約 60 秒，看它醒了沒
     func wake(mac: String, ip: UInt32?) {
+        guard !retired, policy.canWrite else {
+            policy.record(.wake, .denied)
+            error = String(localized: "案場政策已限制此操作。")
+            return
+        }
         wakeTask?.cancel()
-        do { try WakeOnLAN.send(mac: mac) } catch {
+        do {
+            try WakeOnLAN.send(mac: mac)
+            policy.record(.wake, .success)
+        } catch {
+            policy.record(.wake, .failure)
             wakeNote = WakeNote(mac: mac, text: error.localizedDescription, failed: true)
             return
         }
@@ -267,6 +291,7 @@ enum SidebarItem: Hashable {
         wakeNote = WakeNote(mac: mac, text: String(localized: "已送出喚醒封包，等待 \(addr) 回應…"), failed: false)
         wakeTask = Task {
             for _ in 0..<12 {
+                guard policy.online, !Task.isCancelled else { return }
                 if await NetScan.pingSweep([ip], wait: 1.5).contains(ip) {
                     wakeNote = WakeNote(mac: mac, text: String(localized: "\(addr) 已上線"), failed: false)
                     return
@@ -304,7 +329,7 @@ enum SidebarItem: Hashable {
     }
 
     private func scan(ips: [UInt32], favoritesOnly: Bool = false) throws {
-        guard !retired, scanTask == nil else { return }
+        guard policy.online, !retired, scanTask == nil else { return }
         let ports = try NetScan.parsePorts(portsText)
         error = nil
         arpUnavailable = false
@@ -316,6 +341,7 @@ enum SidebarItem: Hashable {
         capture = nil
         savedSnapshot = nil
         scanTask = Task {
+            guard policy.online, !Task.isCancelled else { scanTask = nil; return }
             // 清單還有手動加入與前次保留的設備，快照只使用這次事件的最終值。
             var observed: [UInt32: ScanHost] = [:]
             for await event in NetScan.scan(ips: ips, ports: ports) {
@@ -375,7 +401,7 @@ enum SidebarItem: Hashable {
     /// 執行主機頁目前選的工具；三個工具互相獨立
     func run(key: String) {
         let s = session(for: key)
-        guard !retired, let ip = host(for: key)?.ip else { return }
+        guard policy.online, !retired, let ip = host(for: key)?.ip else { return }
         if s.step == .modbus && (s.modbus.preview != nil || s.modbus.templatesOpen) { return }
         if s.step == .snmp || s.step == .traffic, !s.snmp.canUse(account: account(for: key)) {
             s.snmp.invalidate()
@@ -383,7 +409,7 @@ enum SidebarItem: Hashable {
             return
         }
         s.perform { [self] in
-            guard !retired, !Task.isCancelled else { return }
+            guard policy.online, !retired, !Task.isCancelled else { return }
             switch s.step {
             case .ports: await rescan(key: key, session: s)
             case .snmp: await s.snmp.run(ip: ip, account: account(for: key))
@@ -466,6 +492,7 @@ struct ContentView: View {
                 Monitoring.shared.requested = false
             }
         }
+        .onChange(of: model.policy.revision) { model.policyChanged() }
         .onChange(of: catalog.current.profile) { routes.profile = catalog.current.profile }
         .onChange(of: catalog.currentID) {
             model.retire()
@@ -574,6 +601,7 @@ struct ContentView: View {
         let host = hostKey.flatMap { model.host(for: $0) }
         return ScanCommands(
             page: page,
+            online: model.policy.online,
             scanning: model.scanTask != nil,
             hostBusy: session?.busy ?? false,
             decoding: session?.modbus.preview != nil,
@@ -608,6 +636,9 @@ struct ContentView: View {
             }
             .help("案場工作區")
         }
+        ToolbarItem(placement: .primaryAction) {
+            PolicyButton(policy: model.policy).id(model.site.id)
+        }
         ToolbarItemGroup(placement: .primaryAction) {
             if model.scanTask != nil {
                 ProgressView(value: model.progress).frame(width: 90)
@@ -631,6 +662,7 @@ struct ContentView: View {
                             .contentTransition(.symbolEffect(.replace))
                     }
                     .animation(.easeOut(duration: 0.2), value: model.scanTask == nil)
+                    .disabled(!model.policy.online)
                     .help("只掃我的最愛裡的主機（⇧⌘R）")
                 }
             default:
@@ -932,7 +964,16 @@ struct AllHostsView: View {
     private func execute(_ line: String) {
         commandError = nil
         do {
-            switch try Command.parse(line, base: model.range) {
+            let parsed = try Command.parse(line, base: model.range)
+            switch parsed {
+            case .scan, .ping, .open(_, .some):
+                if !model.policy.online { commandError = model.policy.mode.detail; return }
+            case .wake where !model.policy.canWrite:
+                commandError = model.policy.mode.detail
+                return
+            default: break
+            }
+            switch parsed {
             case .scan(let range):
                 if let range { model.range = range }
                 commandFilter = ""
@@ -1153,7 +1194,7 @@ struct FavoritesView: View {
         .contextMenu {
             Button("開啟主機頁") { open(key) }
             if let mac = h.mac {
-                Button("喚醒（Wake-on-LAN）") { model.wake(mac: mac, ip: h.ipValue) }
+                Button("喚醒（Wake-on-LAN）") { model.wake(mac: mac, ip: h.ipValue) }.disabled(!model.policy.canWrite)
             }
         }
     }

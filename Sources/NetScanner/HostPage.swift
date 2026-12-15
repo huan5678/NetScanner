@@ -93,7 +93,9 @@ enum StepState: Equatable {
     var portState = StepState.idle
     var editingSNMP = false     // SNMP 連線設定視窗是否開著
     let snmp = SNMPStep()
-    let modbus = ModbusStep()
+    let modbus: ModbusStep
+
+    init(policy: SitePolicy) { modbus = ModbusStep(policy: policy) }
     let trace = TraceStep()
     let traffic = TrafficStep()
     private(set) var task: Task<Void, Never>?
@@ -103,9 +105,9 @@ enum StepState: Equatable {
     /// 同一台主機一次只做一件事；已經在跑就不接受，回傳 false 讓呼叫端提示
     @discardableResult
     func perform(_ op: @escaping @MainActor () async -> Void) -> Bool {
-        guard task == nil else { return false }
+        guard modbus.policy.online, task == nil else { return false }
         task = Task {
-            await op()
+            if modbus.policy.online && !Task.isCancelled { await op() }
             task = nil
         }
         return true
@@ -229,7 +231,15 @@ struct WalkRow: Identifiable {
 @Observable @MainActor final class ModbusStep {
     enum WriteTarget: String, CaseIterable { case coils = "Coils", holding = "Holding Registers" }
     struct UnitRow: Identifiable { let unit: UInt8; let status: String; var id: UInt8 { unit } }
-    struct PendingWrite { let target: WriteTarget; let address: Int; let values: [UInt16] }
+    struct PendingWrite {
+        let target: WriteTarget
+        let address: Int
+        let values: [UInt16]
+        let ticket: UUID
+    }
+
+    let policy: SitePolicy
+    init(policy: SitePolicy) { self.policy = policy }
 
     var port: UInt16 = 502
     var unit: UInt8 = 1
@@ -315,9 +325,9 @@ struct WalkRow: Identifiable {
         rows.first { $0.address == address }.flatMap(ModbusTrend.number)
     }
 
-    private func client(_ ip: String) throws -> ModbusClient {
+    private func client(_ ip: String, ticket: UUID? = nil) throws -> ModbusClient {
         guard let host = IPv4.parse(ip) else { throw ModbusError.invalid(String(localized: "主機必須是 IPv4 位址")) }
-        return ModbusClient(host: host, port: port)
+        return ModbusClient(host: host, port: port, gate: policy.gate, writeTicket: ticket)
     }
 
     private func background<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
@@ -411,17 +421,24 @@ struct WalkRow: Identifiable {
 
     /// 多筆寫入：解析後交給對話框確認
     func prepareWrite() {
+        guard writeArmed, !isPolling, policy.canWrite, let ticket = policy.gate.ticket else { return }
         do {
             guard (0...65535).contains(writeStart) else { throw ModbusError.invalid(String(localized: "位址要在 0～65535")) }
             pendingWrite = PendingWrite(target: writeTarget, address: writeStart,
-                                        values: try ModbusFormat.parseValues(writeText, coils: writeTarget == .coils))
+                                        values: try ModbusFormat.parseValues(writeText, coils: writeTarget == .coils), ticket: ticket)
         } catch { state = .failed(error.localizedDescription) }
     }
 
     func write(ip: String, _ w: PendingWrite) async {
+        let action: SitePolicy.Action = w.values.count == 1 ? .single : .multiple
+        guard !Task.isCancelled, policy.canWrite, policy.gate.ticket == w.ticket else {
+            policy.record(action, .denied)
+            state = .failed(String(localized: "案場政策已限制此操作。"))
+            return
+        }
         state = .running
         do {
-            let c = try client(ip), unit = unit, addr = UInt16(w.address), coils = w.target == .coils, values = w.values
+            let c = try client(ip, ticket: w.ticket), unit = unit, addr = UInt16(w.address), coils = w.target == .coils, values = w.values
             try await background {
                 switch (coils, values.count) {
                 case (true, 1): try c.writeCoil(unit: unit, address: addr, values[0] == 1)
@@ -430,6 +447,8 @@ struct WalkRow: Identifiable {
                 case (false, _): try c.writeRegisters(unit: unit, start: addr, values)
                 }
             }
+            policy.record(action, .success)
+            guard policy.online, !Task.isCancelled else { state = .done(String(localized: "已停止")); return }
             // 寫完讀回確認
             table = coils ? .coils : .holdingRegisters
             start = w.address
@@ -438,6 +457,7 @@ struct WalkRow: Identifiable {
             await read(ip: ip)
             if case .done = state { state = .done(String(localized: "已寫入 \(values.count) 個值，下方為讀回的結果")) }
         } catch {
+            policy.record(action, .failure)
             state = .failed(error.localizedDescription)
         }
     }
@@ -544,6 +564,7 @@ struct HostPageView: View {
                 if let mac = h.mac {
                     Button { model.wake(mac: mac, ip: h.ipValue) } label: { Label("喚醒", systemImage: "power") }
                         .labelStyle(.iconOnly)
+                        .disabled(!model.policy.canWrite)
                         .help("送出 Wake-on-LAN 封包；在「所有主機」的指令列可以打 wake \(tail)")
                 }
             }
@@ -563,7 +584,7 @@ struct HostPageView: View {
                         Link(destination: url) {
                             Label("管理網址", systemImage: "arrow.up.right.square")
                         }
-                        .fixedSize().help(url.absoluteString)
+                        .disabled(!model.policy.online).fixedSize().help(url.absoluteString)
                     }
                 }
                 .font(.callout).foregroundStyle(.secondary)
@@ -589,6 +610,7 @@ struct HostPageView: View {
                     }
                         .buttonStyle(AccentButtonStyle())
                         .fixedSize()
+                        .disabled(!model.policy.online)
                         .help("執行目前這個工具（⌘↩）；在「所有主機」的指令列可以打 \(s.step.command) \(tail)")
                 }
             }
@@ -902,6 +924,7 @@ struct ModbusResults: View {
     let search: String
     @State private var selection: ModbusFormat.Row.ID?
     @State private var writing = false
+    @State private var multiple = false
     @State private var page = 0
     @AppStorage("resultsPageSize") private var pageSize = 100
 
@@ -914,18 +937,6 @@ struct ModbusResults: View {
             if let identity = step.identity { Text(identity).font(.callout).foregroundStyle(.secondary) }
             HStack {
                 PageBar(page: $page, total: shown.count)
-                // 寫入按鈕只有一顆，放在表格外：表格重新整理時不會連帶重設彈出視窗
-                if writable {
-                    Button("寫入所選位址…") { writing = true }
-                        .controlSize(.small)
-                        .disabled(selection == nil || step.isPolling)
-                        .help("先在表格選一列；也可以在那一列按右鍵")
-                        .popover(isPresented: $writing, arrowEdge: .bottom) {
-                            if let address = selection {
-                                RowWriteForm(step: step, address: address) { writing = false }
-                            }
-                        }
-                }
             }
             HStack(alignment: .top, spacing: 12) {
                 Table(Array(shown.page(page, size: pageSize)), selection: $selection) {
@@ -939,7 +950,7 @@ struct ModbusResults: View {
                 }
                 .onChange(of: selection) { if let a = selection { step.labelAddress = a } }
                 .contextMenu(forSelectionType: ModbusFormat.Row.ID.self) { ids in
-                    if writable, let id = ids.first {
+                    if writable, step.policy.canWrite, !step.isPolling, let id = ids.first {
                         Button("寫入這個位址…") { selection = id; writing = true }
                     }
                 }
@@ -964,7 +975,70 @@ struct ModbusResults: View {
                     .frame(width: 200)
                 }
             }
+            writeBar
         }
+        .onChange(of: step.policy.revision) { writing = false; multiple = false }
+    }
+
+    private var writeBar: some View {
+        let policy = step.policy
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack {
+                PolicyLabel(policy: policy).font(.headline)
+                Spacer()
+                PolicyLogButton(policy: policy)
+                TemporaryAccess(policy: policy)
+            }
+            Text(policy.temporary ? SiteMode.normal.detail : policy.mode.detail)
+                .font(.callout).foregroundStyle(.secondary)
+            HStack {
+                if writable {
+                    if let selection {
+                        Text("位址").foregroundStyle(.secondary)
+                        Text(verbatim: String(selection)).monospacedDigit()
+                    }
+                    Button("寫入所選位址…") { writing = true }
+                        .controlSize(.small)
+                        .disabled(selection == nil || step.isPolling)
+                        .help("先在表格選一列；也可以在那一列按右鍵")
+                        .popover(isPresented: $writing, arrowEdge: .bottom) {
+                            if let address = selection {
+                                RowWriteForm(step: step, address: address) { writing = false }
+                            }
+                        }
+                }
+                Button("多筆寫入") { step.writeArmed = false; multiple = true }
+                    .popover(isPresented: $multiple) {
+                        MultipleWriteForm(mb: step) { multiple = false }
+                    }
+            }
+            .disabled(!policy.canWrite || step.isPolling)
+        }
+        .controlSize(.small)
+        .padding(10)
+        .background((policy.mode == .normal ? Color.secondary : Theme.accent).opacity(0.09), in: RoundedRectangle(cornerRadius: 8))
+    }
+}
+
+private struct MultipleWriteForm: View {
+    @Bindable var mb: ModbusStep
+    let done: () -> Void
+
+    var body: some View {
+        Form {
+            Picker("寫入目標", selection: $mb.writeTarget) {
+                ForEach(ModbusStep.WriteTarget.allCases, id: \.self) { Text(verbatim: $0.rawValue) }
+            }
+            TextField("起始位址", value: $mb.writeStart, format: .number.grouping(.never)).formRow("起始位址")
+            TextField("值", text: $mb.writeText, prompt: Text(mb.writeTarget == .coils ? LocalizedStringKey("0/1，逗號分隔") : "逗號分隔，可用 0x")).formRow("值")
+            Toggle("我了解寫入會直接改變設備狀態", isOn: $mb.writeArmed)
+            Button("寫入…", role: .destructive) {
+                mb.prepareWrite()
+                if mb.pendingWrite != nil { done() }
+            }
+                .disabled(!mb.policy.canWrite || !mb.writeArmed || mb.writeText.isEmpty || mb.isPolling)
+        }
+        .padding(16).frame(width: 390)
     }
 }
 
@@ -991,13 +1065,14 @@ struct RowWriteForm: View {
                 Spacer()
                 Button("取消", role: .cancel, action: done)
                 Button("寫入…", role: .destructive) {
+                    guard step.policy.canWrite, let ticket = step.policy.gate.ticket else { return }
                     do {
                         step.pendingWrite = .init(target: coils ? .coils : .holding, address: address,
-                                                  values: try ModbusFormat.parseValues(text, coils: coils))
+                                                  values: try ModbusFormat.parseValues(text, coils: coils), ticket: ticket)
                         done()
                     } catch { step.state = .failed(error.localizedDescription) }
                 }
-                .disabled(!armed || text.isEmpty)
+                .disabled(!armed || text.isEmpty || !step.policy.canWrite)
                 .keyboardShortcut(.defaultAction)
             }
         }
@@ -1117,7 +1192,7 @@ struct StepInspector: View {
             LabelEditor(step: mb, address: a)
         }
         Section {
-            Toggle("重複讀取並畫趨勢", isOn: $mb.polling).disabled(session.busy)
+            Toggle("重複讀取並畫趨勢", isOn: $mb.polling).disabled(session.busy || !model.policy.online)
             Picker("間隔", selection: $mb.pollInterval) {
                 ForEach([0.25, 0.5, 1, 5], id: \.self) { Text(verbatim: ModbusTrendView.label($0)).tag($0) }
             }
@@ -1130,25 +1205,10 @@ struct StepInspector: View {
                 .multilineTextAlignment(.leading)
         }
         Section {
-            DisclosureGroup("多筆寫入") {
-                Picker("寫入目標", selection: $mb.writeTarget) {
-                    ForEach(ModbusStep.WriteTarget.allCases, id: \.self) { Text(verbatim: $0.rawValue) }
-                }
-                TextField("起始位址", value: $mb.writeStart, format: .number.grouping(.never)).formRow("起始位址")
-                TextField("值", text: $mb.writeText, prompt: Text(mb.writeTarget == .coils ? LocalizedStringKey("0/1，逗號分隔") : "逗號分隔，可用 0x")).formRow("值")
-                Toggle("我了解寫入會直接改變設備狀態", isOn: $mb.writeArmed)
-                Button("寫入…", role: .destructive) { mb.prepareWrite() }
-                    .disabled(!mb.writeArmed || mb.writeText.isEmpty || mb.isPolling)
-            }
-        } footer: {
-            Text(mb.isPolling ? LocalizedStringKey("輪詢中不能寫入，按「停止輪詢」後再寫。") : "單一位址可以在結果表格選一列，按「寫入所選位址…」").foregroundStyle(.secondary)
-                .multilineTextAlignment(.leading)
-        }
-        Section {
             DisclosureGroup("Unit ID 掃描、裝置識別") {
                 TextField("範圍", text: $mb.unitRange, prompt: Text(verbatim: "1-247")).formRow("範圍")
-                Button("掃描 Unit ID") { session.perform { await mb.scanUnits(ip: ip) } }.disabled(session.busy)
-                Button("裝置識別") { session.perform { await mb.identify(ip: ip) } }.disabled(session.busy)
+                Button("掃描 Unit ID") { session.perform { await mb.scanUnits(ip: ip) } }.disabled(session.busy || !model.policy.online)
+                Button("裝置識別") { session.perform { await mb.identify(ip: ip) } }.disabled(session.busy || !model.policy.online)
             }
         }
     }

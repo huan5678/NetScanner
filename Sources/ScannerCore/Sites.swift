@@ -32,20 +32,27 @@ public struct Site: Codable, Identifiable, Equatable, Sendable {
 }
 
 @MainActor @Observable public final class SiteCatalog {
-    public static let shared = SiteCatalog()
+    public static let shared = SiteCatalog(defaults: .standard, gate: .shared)
+    public private(set) var policy: SitePolicy
     private let defaults: UserDefaults
     public private(set) var sites: [Site]
     public private(set) var currentID: String
     public var current: Site { sites.first { $0.id == currentID } ?? sites[0] }
 
-    public init(defaults: UserDefaults = .standard) {
+    public convenience init(defaults: UserDefaults = .standard) {
+        self.init(defaults: defaults, gate: DeviceGate())
+    }
+
+    init(defaults: UserDefaults, gate: DeviceGate) {
         self.defaults = defaults
         let saved = defaults.data(forKey: "sites").flatMap { try? JSONDecoder().decode([Site].self, from: $0) } ?? []
         let list = saved.contains { $0.id == Site.legacyID } ? saved :
             [Site(id: Site.legacyID, name: String(localized: "預設案場"))] + saved
         sites = list
         let selected = defaults.string(forKey: "activeSite")
-        currentID = list.first { $0.id == selected }?.id ?? Site.legacyID
+        let active = list.first { $0.id == selected } ?? list.first { $0.id == Site.legacyID } ?? list[0]
+        currentID = active.id
+        policy = SitePolicy(site: active, defaults: defaults, gate: gate)
     }
 
     public func save(_ site: Site) throws {
@@ -62,7 +69,9 @@ public struct Site: Codable, Identifiable, Equatable, Sendable {
     }
 
     public func activate(_ id: String) {
-        guard id != currentID, sites.contains(where: { $0.id == id }) else { return }
+        guard id != currentID, let next = sites.first(where: { $0.id == id }) else { return }
+        policy.retire()
+        policy = SitePolicy(site: next, defaults: defaults, gate: policy.gate)
         currentID = id
         defaults.set(id, forKey: "activeSite")
     }

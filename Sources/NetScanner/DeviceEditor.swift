@@ -101,13 +101,13 @@ struct DeviceEditor: View {
                 TextField("管理網址", text: $draft.details.managementURL, prompt: Text(verbatim: "https://"))
                     .font(Theme.mono(12))
                 Button {
-                    guard let url = draft.details.webURL else { return }
+                    guard model.policy.online, let url = draft.details.webURL else { return }
                     error = NSWorkspace.shared.open(url) ? nil : String(localized: "無法開啟管理網址。")
                 } label: {
                     Label("開啟管理網址", systemImage: "arrow.up.right.square").labelStyle(.iconOnly)
                 }
                 .buttonStyle(.bordered)
-                .disabled(draft.details.webURL == nil)
+                .disabled(!model.policy.online || draft.details.webURL == nil)
                 .help("開啟管理網址")
             }
         }

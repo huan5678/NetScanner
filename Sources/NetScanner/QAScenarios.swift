@@ -485,7 +485,7 @@ import SwiftUI
                 session.editingSNMP = true
             },
             Scenario(id: "11-modbus", title: "主機頁：Modbus 步驟",
-                     expect: "右側設定欄分成「連線」「讀取」；可輸入的欄位（Port、Unit ID、起始位址、數量）都有外框，一眼看得出能輸入；多筆寫入、Unit ID 掃描收在可展開區塊。") {
+                     expect: "右側設定欄分成「連線」「讀取」；可輸入的欄位（Port、Unit ID、起始位址、數量）都有外框，一眼看得出能輸入；多筆寫入在表格下方，Unit ID 掃描收在可展開區塊。") {
                 session.editingSNMP = false
                 session.snmp.creds = SNMPCredentials()
                 try? await Task.sleep(for: .milliseconds(500))
@@ -493,7 +493,9 @@ import SwiftUI
             },
             Scenario(id: "12-modbus-confirm", title: "Modbus 寫入確認",
                      expect: "確認對話框寫清楚主機、unit、位址與值；預設（藍色）按鈕是「取消」，不是「寫入」。") {
-                session.modbus.pendingWrite = .init(target: .holding, address: 4, values: [55])
+                if let ticket = model.policy.gate.ticket {
+                    session.modbus.pendingWrite = .init(target: .holding, address: 4, values: [55], ticket: ticket)
+                }
             },
             Scenario(id: "13-run-port", title: "執行 Port 之後",
                      expect: "三個工具各自獨立：在 Port 按「掃描 Port」只重掃 port，完成後狀態顯示 ✓ 與開放數；沒有「全部執行」，工具列也沒有第二顆執行鈕。") {
@@ -982,8 +984,37 @@ import SwiftUI
                 mainWindow()?.setContentSize(NSSize(width: 1340, height: 860))
                 NotificationCenter.default.post(name: reviewReport, object: nil)
             },
+            Scenario(id: "33a-readonly", title: "工控唯讀", expect: "可讀取、寫入按鈕停用。") {
+                deviceDemo(model, selection: selection, size: NSSize(width: 1280, height: 810), editing: false, hostPage: true)
+                showInspector.wrappedValue = true
+                let h = model.hosts[IPv4.parse("192.168.1.21")!]!
+                let current = model.session(for: h.favoriteKey)
+                current.step = .modbus
+                current.modbus.previewDemo(address: 101, wide: false)
+                current.modbus.preview = nil
+                model.policy.set(.readOnly)
+                current.modbus.writeText = "1,2"
+                current.modbus.writeArmed = true
+                current.modbus.prepareWrite()
+                precondition(current.modbus.pendingWrite == nil)
+                current.modbus.writeArmed = false
+            },
+            Scenario(id: "33b-temporary", title: "臨時授權", expect: "倒數與立即恢復唯讀。") {
+                model.policy.grant()
+                precondition(model.policy.canWrite && model.policy.temporary)
+            },
+            Scenario(id: "33c-offline", title: "離線檢視", expect: "窄視窗可檢視結果，讀取和寫入均停用。") {
+                model.policy.set(.offline)
+                let key = model.hosts[IPv4.parse("192.168.1.21")!]!.favoriteKey
+                let current = model.session(for: key)
+                precondition(!model.policy.canWrite && !model.policy.temporary)
+                precondition(!current.perform { preconditionFailure("offline operation") })
+                precondition(!quality.online)
+                mainWindow()?.setContentSize(NSSize(width: 1000, height: 600))
+            },
             Scenario(id: "26a-sites", title: "案場工作區：多個符合",
                      expect: "工具列顯示台中一廠，兩組設定檔符合相同網段，未自動切換。") {
+                model.policy.set(.normal)
                 model.namingSnapshot = false
                 model.capture = nil
                 deviceDemo(model, selection: selection, size: NSSize(width: 1220, height: 760), editing: false)

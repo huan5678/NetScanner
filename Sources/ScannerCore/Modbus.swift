@@ -52,7 +52,16 @@ public final class ModbusClient: @unchecked Sendable {
     private var tx = UInt16.random(in: 0...UInt16.max)
     private let lock = NSLock()
 
-    public init(host: UInt32, port: UInt16 = 502, timeout: TimeInterval = 2) {
+    private let gate: DeviceGate
+    private let writeTicket: UUID?
+
+    public convenience init(host: UInt32, port: UInt16 = 502, timeout: TimeInterval = 2) {
+        self.init(host: host, port: port, timeout: timeout, gate: .shared, writeTicket: DeviceGate.shared.ticket)
+    }
+
+    public init(host: UInt32, port: UInt16 = 502, timeout: TimeInterval = 2, gate: DeviceGate, writeTicket: UUID?) {
+        self.gate = gate
+        self.writeTicket = writeTicket
         self.host = host
         self.port = port
         self.timeout = timeout
@@ -152,11 +161,17 @@ public final class ModbusClient: @unchecked Sendable {
     /// 送出一個 PDU，回傳回應 PDU（function code 起）。回應是例外時丟出 ModbusError.exception。
     public func request(unit: UInt8, _ pdu: [UInt8]) throws -> [UInt8] {
         try lock.withLock {
+            guard let function = pdu.first else { throw ModbusError.malformed }
+            // 僅允許本程式使用的讀取功能與裝置識別，其餘需要有效寫入授權。
+            let write = !(1...4).contains(function) && !pdu.starts(with: [0x2B, 0x0E])
+            try gate.check(write, ticket: writeTicket)
             try ensureConnected()
             tx &+= 1
             let frame = Self.frame(tx: tx, unit: unit, pdu: pdu)
             do {
-                guard send(fd, frame, frame.count, 0) == frame.count else { throw ModbusError.connect }
+                try gate.perform(write, ticket: writeTicket) {
+                    guard send(fd, frame, frame.count, 0) == frame.count else { throw ModbusError.connect }
+                }
                 let header = try readExact(7)
                 let len = Int(header[4]) << 8 | Int(header[5])
                 guard header[2] == 0, header[3] == 0, (2...254).contains(len) else { throw ModbusError.malformed }

@@ -54,6 +54,16 @@ Click the pencil or type `note .21` in the command bar. Enter an alias, location
 
 </details>
 
+### Set a site policy before working on live equipment
+
+Click the mode beside the site name in the toolbar. Each site remembers its own setting. Existing sites start in **Normal** mode after upgrading.
+
+- **Normal** keeps both write confirmations. Select a row in the Modbus table for a single address, or use **Write Multiple** below the table.
+- **Industrial read-only** allows reads, polling, decoding, local templates and reports. It blocks Modbus writes and Wake-on-LAN. **Allow writes…** enables both across the site for five minutes after confirmation. Writes still require confirmation. Restore read-only at any time. Switching sites, quitting or reaching the deadline revokes access.
+- **Offline view** shows local data and blocks new device requests. Resume paused monitoring manually after leaving this mode.
+
+Changing policy cancels pending writes. Requests already sent cannot be recalled. The local activity log retains the latest 100 entries per site with time, site ID, action and outcome only. Keep access controls enabled on the devices themselves.
+
 ### Compare two site visits
 
 After a scan, click **Save snapshot** and give the result a name such as “Before installation”. Save the next result separately. Open **Scan snapshots** and choose two snapshots from the same site. Each row shows both observations side by side. Select a change count to filter, search by name, IP or MAC, then use **Export diff CSV** to export the visible rows. **View history** shows the first and last observations by MAC or IP across saved snapshots.
