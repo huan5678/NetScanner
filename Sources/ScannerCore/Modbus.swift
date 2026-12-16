@@ -344,6 +344,7 @@ public enum ModbusFormat: String, CaseIterable, Sendable {
 public struct ModbusTrend: Sendable {
     public struct Read: Sendable {
         public let t: Date
+        public let status: PollStatus
         public let regs: [UInt16]?   // nil = 這次讀取失敗
         public let values: [Double]? // 依讀取當下的格式換算，畫圖用
     }
@@ -355,16 +356,20 @@ public struct ModbusTrend: Sendable {
     public private(set) var total = 0
     public private(set) var failures = 0
 
-    public init(addresses: [Int]) { self.addresses = addresses }
+    public let source: Source?
+    public init(addresses: [Int], source: Source? = nil) {
+        self.addresses = addresses
+        self.source = source
+    }
 
     public func reformatted(format: ModbusFormat, wordSwap: Bool, start: Int, labels: [Int: ModbusLabel]) -> Self {
         guard let first = reads.compactMap(\.regs).first else { return self }
         func decode(_ regs: [UInt16]) -> [ModbusFormat.Row] {
             format.pointRows(regs, start: start, wordSwap: wordSwap, labels: labels)
         }
-        var result = Self(addresses: decode(first).map(\.address))
+        var result = Self(addresses: decode(first).map(\.address), source: source)
         result.reads = reads.map { read in
-            Read(t: read.t, regs: read.regs, values: read.regs.map { decode($0).map { Self.number($0) ?? .nan } })
+            Read(t: read.t, status: read.status, regs: read.regs, values: read.regs.map { decode($0).map { Self.number($0) ?? .nan } })
         }
         result.total = total
         result.failures = failures
@@ -377,10 +382,25 @@ public struct ModbusTrend: Sendable {
         return UInt32(row.raw.replacingOccurrences(of: " ", with: ""), radix: 16).map(Double.init)
     }
 
-    public mutating func record(_ t: Date, regs: [UInt16]?, rows: [ModbusFormat.Row]?) {
+    public mutating func record(_ t: Date, regs: [UInt16]?, rows: [ModbusFormat.Row]?, error: ModbusError = .malformed) {
         total += 1
-        if regs == nil { failures += 1 }
-        reads.append(Read(t: t, regs: regs, values: rows?.map { Self.number($0) ?? .nan }))
+        let status: PollStatus
+        if regs == nil {
+            failures += 1
+            status = PollStatus(error)
+        } else {
+            status = reads.last?.status.failed == true ? .recovered : .connected
+        }
+        append(Read(t: t, status: status, regs: regs, values: regs == nil ? nil : rows?.map { Self.number($0) ?? .nan }))
+    }
+
+    public mutating func pause(at time: Date) {
+        guard reads.last?.status != .paused else { return }
+        append(Read(t: time, status: .paused, regs: nil, values: nil))
+    }
+
+    private mutating func append(_ read: Read) {
+        reads.append(read)
         // ponytail: 超過上限丟最舊的；陣列 removeFirst 在一萬筆內夠快
         if reads.count > Self.keep { reads.removeFirst(reads.count - Self.keep) }
     }

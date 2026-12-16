@@ -186,6 +186,71 @@ import SwiftUI
         var session: HostSession { model.session(for: key) }
         func waitSession() async { while session.busy { try? await Task.sleep(for: .milliseconds(100)) } }
 
+        func pollDemo(stale: Bool, narrow: Bool = false) {
+            let size = narrow ? NSSize(width: 1000, height: 600) : NSSize(width: 1320, height: 840)
+            deviceDemo(model, selection: selection, size: size, editing: false, hostPage: true)
+            showInspector.wrappedValue = narrow
+            let ip = IPv4.parse("192.168.1.21")!
+            let host = model.hosts[ip]!
+            let session = model.session(for: host.favoriteKey)
+            session.step = .modbus
+            let mb = session.modbus
+            mb.labelHost = model.site.key(host.favoriteKey)
+            mb.polling = true
+            mb.pollInterval = 5
+            mb.start = 100
+            mb.count = 4
+            mb.labels = [
+                100: ModbusLabel(name: String(localized: "溫度"), scale: 0.1, unit: "°C"),
+                101: ModbusLabel(name: String(localized: "壓力"), unit: "kPa"),
+                102: ModbusLabel(name: String(localized: "流量"), scale: 0.1, unit: "L/min"),
+                103: ModbusLabel(name: String(localized: "轉速"), unit: "rpm")
+            ]
+            var tr = ModbusTrend(addresses: Array(100...103), source: mb.source(ip: host.ip))
+            let now = Date()
+            var history = QualityHistory()
+            history.route("en0 · 192.168.1.1", at: now.addingTimeInterval(-360))
+            history.route("en5 · 192.168.1.1", at: now.addingTimeInterval(-120))
+            for i in 0...60 {
+                let date = now.addingTimeInterval(Double(i-60)*5)
+                history.record(ip, sample: .init(t: date, rtt: 2), state: .ok, interval: 5)
+                if (39...41).contains(i) || (stale && i > 57) {
+                    tr.record(date, regs: nil, rows: nil, error: .timeout)
+                    continue
+                }
+                let x = Double(i)
+                let temp = 224 + 7 * sin(x*0.21) + 2 * sin(x*1.3)
+                let pressure = 310 + 9 * cos(x*0.39) + 3 * sin(x*1.7)
+                let flow = 480 + 9 * sin(x*0.53) + 5 * cos(x*0.97)
+                let regs = [temp, pressure, flow, 1450].map { UInt16($0.rounded()) }
+                tr.record(date, regs: regs, rows: ModbusFormat.uint16.rows(regs, start: 100, wordSwap: false))
+            }
+            quality.loadDemo([:], now: now)
+            quality.history = history
+            mb.trend = tr
+            mb.resetCharts()
+            mb.showingEvents = !narrow
+            mb.state = .done(String(localized: "已停止輪詢"))
+            precondition(tr.events.count == (stale ? 3 : 2) && tr.events.first?.count == 3)
+            let item = tr.evidence(matching: mb.source(ip: host.ip), at: now, cycles: 3,
+                                   selected: mb.chartAddresses, labels: mb.labels)
+            precondition((item == nil) == stale)
+            if let item, !narrow {
+                let input = ReportInput(site: model.site, snapshots: [], evidence: [item], history: history)
+                var draft = input.initial()
+                draft.sections = [.modbus]
+                draft.lower = 20
+                draft.upper = 25
+                let report = AcceptanceReport(input, draft)
+                let env = ProcessInfo.processInfo.environment
+                if let folder = env["NETSCAN_QA_DIR"] {
+                    let file = (env["NETSCAN_QA_PREFIX"] ?? "") + "events.pdf"
+                    let data = try! ReportPDF.render(report, logo: nil)
+                    try! data.write(to: URL(fileURLWithPath: folder).appendingPathComponent(file))
+                }
+            }
+        }
+
         func historyDemo() {
             deviceDemo(model, selection: selection, size: NSSize(width: 1220, height: 800), editing: false)
             let base = Calendar.current.startOfDay(for: Date()).addingTimeInterval(14 * 3600)
@@ -1051,6 +1116,18 @@ import SwiftUI
                 precondition(!current.perform { preconditionFailure("offline operation") })
                 precondition(!quality.online)
                 mainWindow()?.setContentSize(NSSize(width: 1000, height: 600))
+            },
+            Scenario(id: "35a-trends", title: "同步趨勢", expect: "三個點位對齊，三次逾時與一次恢復。") {
+                pollDemo(stale: false)
+            },
+            Scenario(id: "35b-stale", title: "過期讀值", expect: "最新值留空，前值標示時間與過期。") {
+                pollDemo(stale: true)
+            },
+            Scenario(id: "35c-review", title: "窄視窗事件回看", expect: "歷史缺口與最後有效值。") {
+                pollDemo(stale: false, narrow: true)
+                let host = model.hosts[IPv4.parse("192.168.1.21")!]!
+                let mb = model.session(for: host.favoriteKey).modbus
+                mb.cursor = mb.trend?.events.first?.start
             },
             Scenario(id: "26a-sites", title: "案場工作區：多個符合",
                      expect: "工具列顯示台中一廠，兩組設定檔符合相同網段，未自動切換。") {

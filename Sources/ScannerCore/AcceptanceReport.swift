@@ -18,6 +18,17 @@ public enum ReportLanguage {
     }
 }
 
+extension ModbusTable {
+    public var title: String {
+        switch self {
+        case .holdingRegisters: String(localized: "保持暫存器")
+        case .inputRegisters: String(localized: "輸入暫存器")
+        case .coils: String(localized: "線圈")
+        case .discreteInputs: String(localized: "離散輸入")
+        }
+    }
+}
+
 /// Only presentation data crosses this boundary. Never serialize a host session, configuration or protocol response.
 public struct ReportEvidence: Codable, Identifiable, Sendable {
     public enum Kind: String, Codable, CaseIterable, Sendable {
@@ -53,12 +64,7 @@ public struct ReportEvidence: Codable, Identifiable, Sendable {
             return parts[0] + " · IF-MIB · " + String(localized: "5 分鐘")
         case .modbus where parts.count == 3:
             guard let table = ModbusTable(rawValue: parts[2]) else { return source }
-            let title = switch table {
-            case .holdingRegisters: String(localized: "保持暫存器")
-            case .inputRegisters: String(localized: "輸入暫存器")
-            case .coils: String(localized: "線圈")
-            case .discreteInputs: String(localized: "離散輸入")
-            }
+            let title = table.title
             return parts[0] + " · " + parts[1].replacingOccurrences(of: "Unit ", with: "Unit ID ") + " · " + title
         default: return source
         }
@@ -97,8 +103,9 @@ public struct ReportEvidence: Codable, Identifiable, Sendable {
     public let time: Date
     public let readings: [Reading]
     public let dnsName: String?
+    public let pollEvents: [PollEvent]?
 
-    public init(siteID: String, kind: Kind, source: String, time: Date, readings: [Reading], dnsName: String? = nil) {
+    public init(siteID: String, kind: Kind, source: String, time: Date, readings: [Reading], dnsName: String? = nil, pollEvents: [PollEvent]? = nil) {
         id = UUID()
         self.siteID = siteID
         self.kind = kind
@@ -106,6 +113,7 @@ public struct ReportEvidence: Codable, Identifiable, Sendable {
         self.time = time
         self.readings = readings
         self.dnsName = dnsName
+        self.pollEvents = pollEvents
     }
 }
 
@@ -416,7 +424,9 @@ public struct AcceptanceReport: Sendable {
             let caption = source.displaySource + " · " + stamp(source.time)
             let values = readings.compactMap(\.value)
             func measured(_ r: ReportEvidence.Reading) -> String {
-                r.value.map { number($0) + " " + r.unit } ?? "—"
+                guard let value = r.value else { return "—" }
+                let text = kind == .modbus ? ModbusTrend.display(value, locale: locale) : number(value)
+                return text + " " + r.unit
             }
             switch kind {
             case .diagnostics:
@@ -430,6 +440,14 @@ public struct AcceptanceReport: Sendable {
                 check(section, caption, complete ? number(total) : "—", String(localized: "收發錯誤") + " ≤ \(d.maxErrors)",
                       total > Double(d.maxErrors) ? false : complete ? true : nil)
             case .modbus:
+                if let events = source.pollEvents {
+                    let eventClock = DateFormatter()
+                    eventClock.locale = locale
+                    eventClock.dateFormat = "yyyy-MM-dd HH:mm:ss.SSS XXX"
+                    table(section, caption + " · " + String(localized: "通訊事件"),
+                          [String(localized: "狀態"), String(localized: "開始時間"), String(localized: "結束時間"), String(localized: "次數")],
+                          events.map { [$0.status.title, eventClock.string(from: $0.start), eventClock.string(from: $0.end), String($0.count)] })
+                }
                 if readings.indices.contains(d.point) {
                     let r = readings[d.point]
                     check(section, caption + " · " + r.label, measured(r), "\(number(d.lower)) – \(number(d.upper)) \(r.unit)",

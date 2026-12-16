@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 
 struct SaveEvidenceButton: View {
     let archive: EvidenceArchive
-    let capture: () -> ReportEvidence
+    let capture: () throws -> ReportEvidence
     @State private var message: String?
     var body: some View {
         Button {
