@@ -4,7 +4,12 @@ import Foundation
 public struct PingSample: Equatable, Sendable {
     public let t: Date
     public let rtt: Double?
-    public init(t: Date, rtt: Double?) { self.t = t; self.rtt = rtt }
+    public let interval: Double?
+    public init(t: Date, rtt: Double?, interval: Double? = nil) {
+        self.t = t
+        self.rtt = rtt
+        self.interval = interval
+    }
 }
 
 /// 一段時間內的延遲統計；抖動是相鄰兩次都有回應時延遲差的平均
@@ -93,7 +98,9 @@ public final class PingMonitor: @unchecked Sendable {
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
         let ident = UInt16(truncatingIfNeeded: getpid() ^ 0x5A5A)
         var seq: UInt16 = 0
-        var pending: [UInt16: (ip: UInt32, sent: Date)] = [:]
+        var pending: [UInt16: (ip: UInt32, sent: Date, interval: Double)] = [:]
+        // 先送的封包可能仍在等逾時，按送出順序交付，避免遲到的逾時被歷史紀錄丟棄。
+        var delivery = PingDelivery()
         var buf = [UInt8](repeating: 0, count: 1500)
         var nextRound = Date()
 
@@ -103,7 +110,9 @@ public final class PingMonitor: @unchecked Sendable {
                 let (ips, iv) = lock.withLock { (targets, interval) }
                 for ip in ips {
                     seq &+= 1
-                    pending[seq] = (ip, Date())
+                    let sent = Date()
+                    pending[seq] = (ip, sent, iv)
+                    delivery.sent(ip, at: sent)
                     Self.sendEcho(fd, ip: ip, ident: ident, seq: seq)
                 }
                 nextRound = now.addingTimeInterval(iv)
@@ -122,7 +131,8 @@ public final class PingMonitor: @unchecked Sendable {
                     // ponytail: 只比序號與來源，不比 identifier（datagram ICMP 可能改寫它）；同時掃描時序號撞到的機率很低
                     if let p = pending[s], p.ip == src {
                         pending[s] = nil
-                        onSample(src, PingSample(t: p.sent, rtt: Date().timeIntervalSince(p.sent) * 1000))
+                        let reply = PingSample(t: p.sent, rtt: Date().timeIntervalSince(p.sent) * 1000, interval: p.interval)
+                        delivery.finish(src, reply, onSample)
                     }
                 }
             }
@@ -130,7 +140,7 @@ public final class PingMonitor: @unchecked Sendable {
             let cutoff = Date().addingTimeInterval(-timeout)
             for (s, p) in pending where p.sent < cutoff {
                 pending[s] = nil
-                onSample(p.ip, PingSample(t: p.sent, rtt: nil))
+                delivery.finish(p.ip, PingSample(t: p.sent, rtt: nil, interval: p.interval), onSample)
             }
         }
     }
@@ -150,6 +160,28 @@ public final class PingMonitor: @unchecked Sendable {
                     DeviceGate.shared.ifOnline { sendto(fd, raw.baseAddress, raw.count, 0, address, socklen_t(MemoryLayout<sockaddr_in>.size)) }
                 }
             }
+        }
+    }
+}
+
+/// 只等待同一設備較早送出的結果，避免跨設備互相阻塞。
+struct PingDelivery {
+    private var order: [UInt32: [Date]] = [:]
+    private var completed: [UInt32: [Date: PingSample]] = [:]
+
+    mutating func sent(_ ip: UInt32, at time: Date) {
+        order[ip, default: []].append(time)
+    }
+
+    mutating func finish(_ ip: UInt32, _ sample: PingSample, _ deliver: (UInt32, PingSample) -> Void) {
+        completed[ip, default: [:]][sample.t] = sample
+        while let time = order[ip]?.first, let ready = completed[ip]?.removeValue(forKey: time) {
+            order[ip]?.removeFirst()
+            deliver(ip, ready)
+        }
+        if order[ip]?.isEmpty == true {
+            order[ip] = nil
+            completed[ip] = nil
         }
     }
 }

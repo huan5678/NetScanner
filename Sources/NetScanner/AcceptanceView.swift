@@ -29,6 +29,8 @@ struct AcceptanceView: View {
     @State private var input: ReportInput?
     @State private var draft = ReportDraft()
     @State private var tab = 0
+    @State private var timeline = false
+    @State private var results: [UInt32: WindowResult] = [:]
     @State private var pdf: Data?
     @State private var rendered: ReportDraft?
     @State private var pageCount = 0
@@ -40,18 +42,24 @@ struct AcceptanceView: View {
     private var valid: Bool {
         !draft.project.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
         (!draft.sections.subtracting([.issues]).isEmpty || !draft.manual.isEmpty) &&
-        (0...100).contains(draft.lossLimit) && draft.lower.isFinite && draft.upper.isFinite &&
+        (!draft.sections.contains(.quality) || draft.validWindow) && draft.lower.isFinite && draft.upper.isFinite &&
         draft.lower <= draft.upper && draft.minDevices >= 0 && draft.maxErrors >= 0 && draft.maxMissing >= 0
     }
     private var current: Data? { rendered == draft && valid ? pdf : nil }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            PageHeading(command: "report", title: String(localized: "工程驗收")) {
-                Button("放大預覽") { enlarged = true }.disabled(current == nil)
+            PageHeading(command: "report", title: timeline ? String(localized: "驗收時段") : String(localized: "工程驗收")) {
+                Button(timeline ? LocalizedStringKey("客戶版預覽") : "驗收時段") {
+                    if !timeline { draft.sections.insert(.quality) }
+                    timeline.toggle()
+                }
+                if !timeline { Button("放大預覽") { enlarged = true }.disabled(current == nil) }
                 Button("遮蔽核對…") { reviewing = true }.buttonStyle(AccentButtonStyle()).disabled(current == nil)
             }
-            if let input {
+            if let input, timeline {
+                AcceptanceTimeline(input: input, model: model, draft: $draft, results: rendered == draft ? results : [:])
+            } else if let input {
                 HStack(spacing: 16) {
                     VStack(spacing: 12) {
                         Picker("工程驗收", selection: $tab) {
@@ -101,20 +109,33 @@ struct AcceptanceView: View {
             refresh = UUID()
         }
         .task(id: refresh) {
-            guard let input, valid else { return }
+            guard let input else { return }
+            let canRender = valid
+            guard canRender || (draft.sections.contains(.quality) && draft.validWindow) else { return }
             do {
                 try await Task.sleep(for: .milliseconds(200))
                 let snapshot = draft
-                let report = await Task.detached(priority: .userInitiated) { AcceptanceReport(input, snapshot) }.value
+                let (report, rows) = await Task.detached(priority: .userInitiated) {
+                    let report = AcceptanceReport(input, snapshot)
+                    var rows = Dictionary(uniqueKeysWithValues: zip(snapshot.qualityIPs.sorted(), report.timelines.map(\.result)))
+                    if snapshot.sections.contains(.quality) {
+                        for ip in input.history.spans.keys where rows[ip] == nil {
+                            rows[ip] = input.history.result(for: ip, in: snapshot.window)
+                        }
+                    }
+                    return (report, rows)
+                }.value
                 try Task.checkCancellation()
                 guard draft == snapshot else { return }
-                pdf = try ReportPDF.render(report, logo: model.reportLogo)
+                pdf = canRender ? try ReportPDF.render(report, logo: model.reportLogo) : nil
                 pageCount = pdf.flatMap(PDFDocument.init(data:))?.pageCount ?? 0
+                results = rows
                 rendered = draft
                 error = ""
             } catch is CancellationError {} catch { self.error = error.localizedDescription; pdf = nil }
         }
         #if QA
+        .onReceive(NotificationCenter.default.publisher(for: QARunner.showWindow)) { _ in timeline = true }
         .onReceive(NotificationCenter.default.publisher(for: QARunner.reviewReport)) { _ in reviewing.toggle() }
         #endif
         .sheet(isPresented: $enlarged) {
@@ -143,11 +164,11 @@ struct AcceptanceView: View {
         Text("已保存的結果").font(.headline)
         snapshot("施工前", $draft.before, input)
         snapshot("完工", $draft.after, input)
-        Picker("連線品質", selection: $draft.qualityIP) {
-            Text("未選取").tag(UInt32?.none)
-            ForEach(input.history.spans.keys.sorted(), id: \.self) { ip in
-                Text(verbatim: IPv4.string(ip)).tag(Optional(ip))
-            }
+        HStack {
+            Text("連線品質")
+            Spacer()
+            Text(verbatim: "\(draft.qualityIPs.count) / \(input.history.spans.count)")
+            Button("驗收時段…") { draft.sections.insert(.quality); timeline = true }
         }
         ForEach(ReportEvidence.Kind.allCases, id: \.self) { kind in
             Picker(kind.title, selection: Binding(get: { draft.sources[kind] }, set: {
@@ -189,7 +210,7 @@ struct AcceptanceView: View {
         Text("通過門檻").font(.headline)
         if draft.sections.contains(.inventory) { TextField("設備數量 ≥", value: $draft.minDevices, format: .number).formRow("設備數量 ≥") }
         if draft.sections.contains(.changes) { TextField("未再出現 ≤", value: $draft.maxMissing, format: .number).formRow("未再出現 ≤") }
-        if draft.sections.contains(.quality) { TextField("掉封包率 ≤ (%)", value: $draft.lossLimit, format: .number).formRow("掉封包率 ≤ (%)") }
+        if draft.sections.contains(.quality) { WindowLimits(draft: $draft) }
         if draft.sections.contains(.traffic) { TextField("收發錯誤 ≤", value: $draft.maxErrors, format: .number).formRow("收發錯誤 ≤") }
         if draft.sections.contains(.modbus), let item = input.evidence.first(where: { $0.id == draft.sources[.modbus] }) {
             Picker("Modbus", selection: $draft.point) {

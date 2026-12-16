@@ -176,21 +176,42 @@ import SwiftUI
         y += 6
         table([String(localized: "驗收項目"), String(localized: "來源與採樣時間"), String(localized: "結果"),
                String(localized: "驗收條件"), String(localized: "判定")],
-              report.checks.map { [$0.title,$0.source,$0.measured,$0.condition,$0.verdict.title] }, weights: [17,32,16,20,15])
-        if let first = report.chart.first, let last = report.chart.last {
-            if y + 120 > bottom { beginPage() }
+              report.checks.map { [$0.title,$0.source,$0.measured,$0.condition,$0.verdict.title] }, weights: [14,30,17,25,14])
+        for chart in report.timelines {
+            if y + 148 > bottom { beginPage() }
             paragraph(ReportSection.quality.title, size: 14, bold: true)
-            paragraph(report.chartSource, size: 10, color: gray)
-            let duration = max(1,last.end.timeIntervalSince(first.start))
-            fill(CGRect(x: 40, y: y, width: width, height: 20), pale)
-            for span in report.chart {
-                let pos = span.start.timeIntervalSince(first.start) / duration
-                let fraction = span.end.timeIntervalSince(span.start) / duration
-                fill(CGRect(x: 40 + width*pos, y: y, width: width*fraction, height: 20),
-                     span.state == .down ? accent : span.state == .warn ? .systemYellow : green)
+            paragraph(chart.source, size: 10, color: gray)
+            let r = chart.result
+            for s in r.segments where s.band != .timeout {
+                let pos = s.start.timeIntervalSince(r.range.start) / r.range.duration
+                let fraction = s.end.timeIntervalSince(s.start) / r.range.duration
+                let color: NSColor = switch s.band {
+                case .timeout: accent
+                case .reply: green
+                case .unsampled: pale
+                default: NSColor(s.band.tint)
+                }
+                fill(CGRect(x: 40 + width*pos, y: y, width: width*fraction, height: 15), color)
             }
-            y += 25
-            paragraph(String(localized: "綠色正常 · 黃色不穩 · 橙色失聯 · 灰色未監測"), size: 10, color: gray)
+            for s in r.segments where s.band == .timeout {
+                let left = width * s.start.timeIntervalSince(r.range.start) / r.range.duration
+                let length = width * s.end.timeIntervalSince(s.start) / r.range.duration
+                fill(CGRect(x: 40 + min(width - 1, left), y: y, width: max(1, length), height: 15), accent)
+            }
+            y += 20
+            paragraph(String(localized: "監測覆蓋率") + "  " + r.durationText + "    " +
+                      String(localized: "逾時") + "  \(r.count - r.replies)", size: 10)
+            var x: CGFloat = 40
+            for band in QualityBand.allCases {
+                let name = band.title
+                let w = (name as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 10)]).width + 26
+                if x + w > width + 40 { y += 16; x = 40 }
+                let color: NSColor = band == .reply ? green : band == .timeout ? accent : band == .unsampled ? pale : NSColor(band.tint)
+                fill(CGRect(x: x, y: y+2, width: 8, height: 8), color)
+                text(name, x: x+12, y: y, size: 10, bold: false, color: gray)
+                x += w
+            }
+            y += 23
         }
         if !report.note.isEmpty {
             if y + 55 > bottom { beginPage() }
