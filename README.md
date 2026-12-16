@@ -112,6 +112,14 @@ Choose the target device and Unit ID. Select a conflict to compare the current a
 
 CSV v1 uses the exact sample header. Set `base` to 0 or 1. Address 101 with base 1 maps to device address 100. Each row must fit within 0–65535 without overlapping another point. Use `AB` for 16-bit values and `UInt16` with `AB` for bit tables. Files are limited to 2 MB and 10,000 points. Connection details and Unit IDs are excluded. The template CSV and trend history CSV use different formats.
 
+### Compare Modbus points and investigate a gap
+
+On a host, select **Modbus**, enable polling in the inspector and start polling. Open **Points…** to compare up to six points on a shared five-minute timeline. Each row has its own scale and unit. Click a plot or expand **Communication events** and select an event to inspect the same instant across all rows. Connection Quality and route markers use existing site history. A nearby route change alone cannot establish the cause.
+
+Consecutive failures of the same type appear as one event. A successful read after a failure marks recovery. Pausing breaks the series without recording a device failure. The latest column stays blank on failure. The last valid value retains its time and expires after three polling intervals by default (choose two, three or five). Return to the latest sample before saving evidence.
+
+**Export CSV** includes the selected points across the retained session with timestamps, scale, offset, units and events. **Save for report** captures the latest valid readings and event history. Expired readings and historical selections cannot be saved as new evidence. Starting a new poll or performing a single read replaces the session. Export first if you need to keep it.
+
 <details>
 <summary>Modbus formats, trends, and scaling</summary>
 

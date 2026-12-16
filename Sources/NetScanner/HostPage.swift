@@ -296,6 +296,31 @@ struct WalkRow: Identifiable {
     private(set) var isPolling = false
     var trend: ModbusTrend?          // 有值就顯示趨勢；下一次一般讀取會清掉
     var trendSelected: Int?
+    var chartAddresses: Set<Int> = []
+    var freshnessCycles = 3
+    var cursor: Date?
+    var showingEvents = false
+    private(set) var paused = false
+    private var generation = UUID()
+
+    func togglePause() {
+        guard isPolling else { return }
+        paused.toggle()
+        generation = UUID()
+        if paused { trend?.pause(at: Date()) }
+    }
+
+    func source(ip: String) -> ModbusTrend.Source {
+        .init(siteID: SiteCatalog.shared.currentID, hostKey: labelHost, ip: ip, port: port,
+              unit: unit, table: table, interval: pollInterval)
+    }
+
+    func resetCharts() {
+        chartAddresses = Set(trend.map { Array($0.addresses.prefix(3)) } ?? [])
+        trendSelected = chartAddresses.isEmpty ? nil : 0
+        labelAddress = trend?.addresses.first
+        cursor = nil
+    }
     // 位址標籤：依「主機 + 讀取時的 Unit ID + 資料表」記住
     var templatesOpen = false
     #if QA
@@ -337,6 +362,8 @@ struct WalkRow: Identifiable {
     func read(ip: String) async {
         reportSample = nil
         state = .running
+        lastRegs = []
+        rows = []
         trend = nil
         do {
             guard (0...65535).contains(start) else { throw ModbusError.invalid(String(localized: "位址要在 0～65535")) }
@@ -356,23 +383,30 @@ struct WalkRow: Identifiable {
     }
 
     func reformat() {
+        guard !isPolling else { return }
+        if let trend {
+            self.trend = trend.reformatted(format: lastTable.isBits ? .uint16 : format, wordSwap: wordSwap, start: lastStart, labels: labels)
+            resetCharts()
+        }
         rows = (lastTable.isBits ? ModbusFormat.uint16 : format).pointRows(lastRegs, start: lastStart, wordSwap: wordSwap, labels: labels)
     }
 
     func refreshPoints() {
         loadLabels()
-        trend = trend?.reformatted(format: lastTable.isBits ? .uint16 : format, wordSwap: wordSwap, start: lastStart, labels: labels)
-        trendSelected = trend?.addresses.isEmpty == false ? 0 : nil
-        labelAddress = nil
         reformat()
     }
 
-    /// 每隔 pollInterval 重讀同一段位址，直到被停止；讀取失敗只記次數，不中斷
+    /// 每輪綁定原始設備與讀取設定。暫停或取消後收到的結果不列入事件。
     func poll(ip: String) async {
         reportSample = nil
+        trend = nil
+        lastRegs = []
+        rows = []
         let started = Date()
         do {
-            guard (0...65535).contains(start) else { throw ModbusError.invalid(String(localized: "位址要在 0～65535")) }
+            guard (0...65535).contains(start), (1...table.maxRead).contains(count), start + count <= 65536 else {
+                throw ModbusError.invalid(String(localized: "位址範圍或數量無效。"))
+            }
             let c = try client(ip), table = table, unit = unit, start = start, count = count
             let fmt = table.isBits ? ModbusFormat.uint16 : format, swap = wordSwap
             lastStart = start
@@ -381,30 +415,35 @@ struct WalkRow: Identifiable {
             loadLabels()
             let definitions = labels
             let initial = fmt.pointRows([UInt16](repeating: 0, count: count), start: start, wordSwap: swap, labels: definitions)
-            var tr = ModbusTrend(addresses: initial.map(\.address))
-            lastRegs = []
-            rows = []
-            trend = tr
-            if trendSelected.map({ $0 >= tr.addresses.count }) ?? true { trendSelected = 0 }
+            guard !initial.isEmpty else { throw ModbusError.invalid(String(localized: "位址範圍或數量無效。")) }
+            trend = ModbusTrend(addresses: initial.map(\.address), source: source(ip: ip))
+            resetCharts()
+            showingEvents = false
+            paused = false
             isPolling = true
-            defer { isPolling = false }
-            while !Task.isCancelled {
-                let t = Date()
-                // ponytail: 同一個 ModbusClient 會保持連線，斷線時下一次請求自動重連
-                if let regs = try? await background({ try c.read(table, unit: unit, start: UInt16(start), count: count)}) {
-                    lastRegs = regs
-                    reportSample = (t, ip)
-                    rows = fmt.pointRows(regs, start: start, wordSwap: swap, labels: definitions)
-                    tr.record(t, regs: regs, rows: rows)
-                } else {
-                    reportSample = nil
-                    tr.record(t, regs: nil, rows: nil)
+            defer { isPolling = false; paused = false }
+            while !Task.isCancelled && policy.online {
+                if paused {
+                    try? await Task.sleep(for: .milliseconds(150))
+                    continue
                 }
-                trend = tr
+                let t = Date(), ticket = generation
+                do {
+                    let regs = try await background { try c.read(table, unit: unit, start: UInt16(start), count: count) }
+                    guard !Task.isCancelled, policy.online, ticket == generation else { continue }
+                    lastRegs = regs
+                    rows = fmt.pointRows(regs, start: start, wordSwap: swap, labels: definitions)
+                    trend?.record(Date(), regs: regs, rows: rows)
+                } catch let error as ModbusError {
+                    guard !Task.isCancelled, policy.online, ticket == generation else { continue }
+                    if case .invalid = error { throw error }
+                    trend?.record(Date(), regs: nil, rows: nil, error: error)
+                }
                 state = .running
                 let wait = pollInterval - Date().timeIntervalSince(t)
                 if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
             }
+            guard let tr = trend else { return }
             state = .done(String(localized: "已停止輪詢 · 共 \(tr.total) 次 · 讀取失敗 \(tr.failures) 次 · \(elapsed(since: started))"))
         } catch {
             state = .failed(error.localizedDescription)
@@ -412,10 +451,15 @@ struct WalkRow: Identifiable {
     }
 
     func exportTrendCSV() {
-        guard let trend else { return }
+        guard let trend, !chartAddresses.isEmpty else { return }
         do {
-            try saveCSV(name: "modbus-poll.csv", header: String(localized: "時間,位址,原始值,值,名稱,換算值").components(separatedBy: ","),
-                        rows: trend.csvRows(format: lastTable.isBits ? .uint16 : format, wordSwap: wordSwap, start: lastStart, labels: labels))
+            let header = [String(localized: "時間"), "IP", "Port", "Unit ID", String(localized: "資料表"),
+                          String(localized: "位址"), String(localized: "名稱"), String(localized: "倍率"),
+                          String(localized: "偏移"), String(localized: "單位"), String(localized: "原始值"),
+                          String(localized: "值"), String(localized: "換算值"), String(localized: "通訊事件")]
+            try saveCSV(name: "modbus-poll.csv", header: header,
+                        rows: trend.eventCSV(selected: chartAddresses, labels: labels,
+                                             format: lastTable.isBits ? .uint16 : format, wordSwap: wordSwap, start: lastStart))
         } catch { state = .failed(error.localizedDescription) }
     }
 
@@ -709,7 +753,7 @@ struct HostPageView: View {
             if s.modbus.templatesOpen {
                 PointTemplateView(model: model, step: s.modbus, host: h).id(h.favoriteKey)
             } else if let preview = s.modbus.preview { RegisterPreviewView(preview: preview, labels: s.modbus.labels, search: search) }
-            else if let trend = s.modbus.trend { ModbusTrendView(step: s.modbus, trend: trend) }
+            else if let trend = s.modbus.trend { ModbusTrendView(step: s.modbus, trend: trend, host: h, model: model) }
             else { ModbusResults(step: s.modbus, search: search) }
         case .trace: TraceResults(step: s.trace)
         case .traffic: TrafficResults(step: s.traffic)
@@ -721,6 +765,7 @@ struct HostPageView: View {
         case .ports: return s.portState
         case .snmp: return s.snmp.state
         case .modbus:
+            if s.modbus.paused { return .progress(String(localized: "已暫停")) }
             if s.modbus.isPolling, let t = s.modbus.trend {
                 return .progress(String(localized: "輪詢中 · 每 \(ModbusTrendView.label(s.modbus.pollInterval)) · 第 \(t.total) 次 · 讀取失敗 \(t.failures) 次"))
             }
@@ -1166,6 +1211,7 @@ struct StepInspector: View {
             Text("Port 1～65535；Unit ID 0～255。超出範圍的值不會被接受。").foregroundStyle(.secondary)
                 .multilineTextAlignment(.leading)
         }
+        .disabled(mb.isPolling)
         Section {
             Picker("資料表", selection: $mb.table) {
                 Text(verbatim: "Coils (FC 1)").tag(ModbusTable.coils)
@@ -1186,10 +1232,11 @@ struct StepInspector: View {
             Text("位址 0～65535；數量：暫存器最多 125、coil 最多 2000。").foregroundStyle(.secondary)
                 .multilineTextAlignment(.leading)
         }
+        .disabled(mb.isPolling)
         .onChange(of: mb.format) { mb.reformat() }
         .onChange(of: mb.wordSwap) { mb.reformat() }
         if let a = mb.labelAddress, !mb.lastTable.isBits, !mb.rows.isEmpty {
-            LabelEditor(step: mb, address: a)
+            LabelEditor(step: mb, address: a).disabled(mb.isPolling)
         }
         Section {
             Toggle("重複讀取並畫趨勢", isOn: $mb.polling).disabled(session.busy || !model.policy.online)
@@ -1198,10 +1245,15 @@ struct StepInspector: View {
             }
             .pickerStyle(.segmented)
             .disabled(!mb.polling || mb.isPolling)
+            Picker("過期門檻", selection: $mb.freshnessCycles) {
+                ForEach([2, 3, 5], id: \.self) { n in
+                    Text(verbatim: "× \(n) · " + ModbusTrendView.label(Double(n) * (mb.trend?.source?.interval ?? mb.pollInterval))).tag(n)
+                }
+            }
         } header: {
             Text("輪詢")
         } footer: {
-            Text("沿用同一個連線重複讀取；每個位址保留最近 10,000 筆。讀取失敗不會停止，只會累計次數。").foregroundStyle(.secondary)
+            Text("保留最近 10,000 筆。讀取失敗會記錄事件，過期資料不能保存為驗收結果。").foregroundStyle(.secondary)
                 .multilineTextAlignment(.leading)
         }
         Section {
