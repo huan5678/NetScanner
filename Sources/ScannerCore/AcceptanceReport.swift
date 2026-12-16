@@ -190,7 +190,14 @@ public struct ReportDraft: Equatable, Sendable {
     public var before: UUID?
     public var after: UUID?
     public var sources: [ReportEvidence.Kind: UUID] = [:]
-    public var qualityIP: UInt32?
+    public var qualityIPs: Set<UInt32> = []
+    public var start = Date().addingTimeInterval(-3600)
+    public var end = Date()
+    public var zone = TimeZone.current
+    public var minSamples = 100
+    public var minCoverage = 95.0
+    public var maxLatency = 30.0
+    public var maxOutage = 15.0
     public var minDevices = 1
     public var maxMissing = 0
     public var lossLimit = 1.0
@@ -222,7 +229,12 @@ public struct ReportInput: Sendable {
         draft.project = site.name
         draft.after = snapshots.last?.id
         draft.before = snapshots.dropLast().last?.id
-        draft.qualityIP = history.spans.keys.sorted().first
+        draft.qualityIPs = Set(history.spans.keys)
+        if let end = history.latestEnd {
+            draft.end = end
+            let first = history.spans.values.compactMap { $0.first?.start }.min() ?? draft.start
+            draft.start = max(end.addingTimeInterval(-3600), Date(timeIntervalSinceReferenceDate: floor(first.timeIntervalSinceReferenceDate)))
+        }
         for kind in ReportEvidence.Kind.allCases {
             draft.sources[kind] = evidence.first { $0.kind == kind }?.id
         }
@@ -256,7 +268,7 @@ public struct ReportFilter {
         }
         patterns = regex
         let fallbackIP = input.evidence.first(where: { draft.sources[$0.kind] == $0.id })?.source.components(separatedBy: " · ").first
-        examples = [.ip: devices.first?.ip ?? draft.qualityIP.map(IPv4.string) ?? fallbackIP ?? "—",
+        examples = [.ip: devices.first?.ip ?? draft.qualityIPs.min().map(IPv4.string) ?? fallbackIP ?? "—",
                     .mac: devices.compactMap(\.mac).first ?? "—",
                     .name: devices.first?.displayName ?? "—", .engineer: draft.engineer]
     }
@@ -286,8 +298,11 @@ public struct AcceptanceReport: Sendable {
     public let project, site, engineer, date, note: String
     public let checks: [Check]
     public let tables: [Table]
-    public let chart: [QualityHistory.Span]
-    public let chartSource: String
+    public struct Timeline: Sendable {
+        public let source: String
+        public let result: WindowResult
+    }
+    public let timelines: [Timeline]
     public func count(_ status: ReportVerdict) -> Int { checks.filter { $0.verdict == status }.count }
     public var overall: ReportVerdict {
         if count(.fail) > 0 { return .fail }
@@ -358,20 +373,38 @@ public struct AcceptanceReport: Sendable {
                       changes.map { [$0.kind.title, cell($0.before), cell($0.after)] }, sanitized: true)
             } else { check(.changes, "—", "—", condition, nil) }
         }
-        let spans = d.qualityIP.flatMap { input.history.spans[$0] } ?? []
-        chart = d.sections.contains(.quality) ? spans : []
-        var qualitySource = "—"
+        var charts: [Timeline] = []
         if d.sections.contains(.quality) {
-            if let ip = d.qualityIP, let first = spans.first, let last = spans.last {
-                qualitySource = IPv4.string(ip) + " · " + stamp(first.start) + " → " + stamp(last.end)
+            let f = d.windowClock()
+            let caption = f.string(from: d.start) + " → " + f.string(from: d.end) + " · " + d.zone.identifier +
+                " · " + String(localized: "含開始，不含結束")
+            let all = Set(input.history.spans.keys).union(d.qualityIPs).sorted()
+            func label(_ index: Int) -> String {
+                "#\(index + 1) · " + clean(IPv4.string(all[index]))
             }
-            let samples = spans.reduce(0) { $0 + $1.count }
-            let replies = spans.reduce(0) { $0 + $1.replies }
-            let loss = samples > 0 ? 100 * Double(samples - replies) / Double(samples) : nil
-            check(.quality, qualitySource, loss.map { String(format: "%.3f%%", locale: locale, $0) + "\n" + String(localized: "\(samples) 筆取樣") } ?? "—",
-                  String(localized: "掉封包") + " ≤ \(number(d.lossLimit))%", loss.map { $0 <= d.lossLimit })
+            if !d.validWindow || d.qualityIPs.isEmpty { check(.quality, caption, "—", "—", nil) }
+            if d.validWindow {
+                var excluded = [String]()
+                let conditions = zip(ReportDraft.metrics, d.limits).map { $0 + " " + $1 }.joined(separator: "\n")
+                for i in all.indices {
+                    let ip = all[i]
+                    guard d.qualityIPs.contains(ip) else { excluded.append(label(i)); continue }
+                    let result = input.history.result(for: ip, in: d.window)
+                    let source = label(i) + "\n" + caption
+                    let verdict = result.verdict(d)
+                    let measured = result.values.joined(separator: "\n") + (verdict == .pass ? "" : "\n" + result.reason(d))
+                    check(.quality, source, measured, conditions, verdict == .missing ? nil : verdict == .pass)
+                    charts.append(Timeline(source: source, result: result))
+                    let rows = result.records(f)
+                    table(.quality, source, [String(localized: "狀態"), String(localized: "開始時間"), String(localized: "結束時間／間隔")], rows)
+                }
+                if !excluded.isEmpty {
+                    table(.quality, caption, [String(localized: "排除設備"), String(localized: "狀態"), "—"],
+                          excluded.map { [$0, String(localized: "未選取"), "—"] })
+                }
+            }
         }
-        chartSource = clean(qualitySource)
+        timelines = charts
         for kind in ReportEvidence.Kind.allCases {
             let section: ReportSection = kind == .modbus ? .modbus : kind == .traffic ? .traffic : .diagnostics
             guard d.sections.contains(section) else { continue }

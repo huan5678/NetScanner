@@ -38,7 +38,7 @@ struct NetScannerApp: App {
     func applicationShouldTerminateAfterLastWindowClosed(_: NSApplication) -> Bool {
         !UserDefaults.standard.bool(forKey: "qualityMenu")
     }
-    func applicationWillTerminate(_: Notification) { SiteCatalog.shared.policy.revoke(); Monitoring.shared.quality.stopMonitoring(); RomanInput.restore() }
+    func applicationWillTerminate(_: Notification) { SiteCatalog.shared.policy.revoke(); Monitoring.shared.quality.stopMonitoring(quitting: true); RomanInput.restore() }
 }
 
 /// 我的最愛：key 為 `ScanHost.favoriteKey`（MAC，沒有才用 IP），存最後一次看到的主機資料到 UserDefaults

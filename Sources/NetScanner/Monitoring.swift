@@ -77,11 +77,15 @@ import UserNotifications
         let url = base.appendingPathComponent("Quality").appendingPathComponent(site.id + ".json")
         file = url
         let loaded = Self.disk.sync { () -> QualityHistory? in
-            guard let data = try? Data(contentsOf: url) else { return nil }
-            return try? JSONDecoder().decode(QualityHistory.self, from: data)
+            return try? QualityHistory.load(from: url)
         }
         history = loaded ?? QualityHistory()
-        if loaded != nil { flush() }
+        if loaded != nil {
+            if history.breaks.last?.gap == .inactive {
+                history.interrupt(String(localized: "未取樣"), at: Date())
+            }
+            flush()
+        }
         if FileManager.default.fileExists(atPath: url.path), loaded == nil {
             error = String(localized: "無法讀取監測歷史")
             unreadable = true
@@ -132,12 +136,14 @@ import UserNotifications
         monitor = nil
     }
 
-    func stopMonitoring() {
+    func stopMonitoring(quitting: Bool = false) {
         guard !retired else { return }
         let monitorWasActive = monitor != nil
         halt()
         clock?.cancel()
-        if monitorWasActive { history.interrupt(String(localized: "監測結束"), at: Date()) }
+        if monitorWasActive || !history.spans.isEmpty {
+            history.interrupt(String(localized: "監測結束"), at: Date(), gap: quitting ? .inactive : .unsampled)
+        }
         flush(sync: true)
         retired = true
         targets = []
@@ -149,7 +155,7 @@ import UserNotifications
         if sleep { sleeping = true } else { paused = true }
         halt()
         if !targets.isEmpty {
-            history.interrupt(sleep ? String(localized: "Mac 休眠") : String(localized: "已暫停"), at: Date())
+            history.interrupt(sleep ? String(localized: "Mac 休眠") : String(localized: "已暫停"), at: Date(), gap: sleep ? .sleep : .pause)
             flush(sync: true)
         }
     }
@@ -210,6 +216,7 @@ import UserNotifications
 
     func record(_ ip: UInt32, _ s: PingSample) {
         guard !paused, !sleeping, !retired, targets.contains(ip) else { return }
+        let interval = s.interval ?? self.interval
         if let last = samples[ip]?.last {
             guard s.t > last.t else { return }
             if s.t.timeIntervalSince(last.t) > interval * 1.5 { currentRound[ip] = nil }
@@ -298,7 +305,7 @@ import UserNotifications
         let write: @Sendable () -> Void = { [weak self] in
             do {
                 try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try JSONEncoder().encode(snapshot).write(to: url, options: .atomic)
+                try snapshot.save(to: url)
             } catch {
                 Task { @MainActor [weak self] in self?.error = error.localizedDescription }
             }

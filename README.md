@@ -124,7 +124,13 @@ CSV v1 uses the exact sample header. Set `base` to 0 or 1. Address 101 with base
 
 ### Prepare a client acceptance report
 
-Select the site in the toolbar. Save scan snapshots and use **Save for report** on Network Diagnostics, Modbus or Traffic after a check. These copies are stored locally per site. Connection Quality uses the selected IP’s retained sampling intervals. Preview and export use local data without querying devices.
+Select the site in the toolbar. Save scan snapshots and use **Save for report** on Network Diagnostics, Modbus or Traffic after a check. These copies are stored locally per site. Connection Quality uses the monitoring history available when you open the report. Preview and export use local data without querying devices.
+
+In **Test window**, select the devices, start, end and time zone. The start is included and the end is excluded. The default window covers up to the last recorded hour. Select a row to compare its samples, coverage, packet loss, mean response time and longest consecutive outage with the limits. The PDF uses the same window and lists excluded devices.
+
+- Defaults are at least 100 samples and 95% coverage, with at most 1% packet loss, 30 ms mean latency and 15 seconds of consecutive timeouts. Adjust these to the project requirements.
+- A timeout counts as a sample and a loss. Only replies contribute to mean latency. Sleep, pauses, recorded app downtime and unsampled time reduce coverage. An unknown gap stays unclassified. Old totals that straddle the window are excluded and prevent a pass.
+- From v0.22, each sample retains its send time, sampling interval and outcome. At one sample per second, allow roughly 31 MB per device for 30 days of samples, plus event history. Actual size varies with activity.
 
 Open **Acceptance report**, choose the before and after snapshots, results and sections, then edit the criteria. A single snapshot is sufficient for an inventory. Missing observations, incomplete comparisons and unfinished manual checks cannot pass. Select a Modbus point and set the limits in its displayed unit.
 

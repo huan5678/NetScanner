@@ -91,6 +91,7 @@ private func scan(_ count: Int, _ delta: Double, cancelled: Bool = false) -> Sca
     let input = ReportInput(site: reportSite,snapshots: [], evidence: samples, history: history)
     var d = input.initial()
     d.sections = [.traffic,.quality,.diagnostics]
+    d.minSamples = 2
     let report = AcceptanceReport(input,d)
     #expect(report.count(.missing) == 2 && report.count(.fail) == 1)
     d.lossLimit = 50

@@ -9,6 +9,7 @@ import SwiftUI
     static let snapshotFolder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     static let showHistory = Notification.Name("QAShowSnapshotHistory")
     static var sidebarChanges = 0
+    static let showWindow = Notification.Name("QAWindow")
     static let reviewReport = Notification.Name("QAReviewReport")
     static let openSites = Notification.Name("QAOpenSites")
     static let selectFirstSNMPRow = Notification.Name("QASelectFirstSNMPRow")
@@ -203,7 +204,7 @@ import SwiftUI
                     history.record(ip, sample: sample, state: down ? .down : .ok, interval: 2)
                     if t > 3300 { samples[ip, default: []].append(sample) }
                 }
-                if t == 480 { history.interrupt(String(localized: "Mac 休眠"), at: time) }
+                if t == 480 { history.interrupt(String(localized: "Mac 休眠"), at: time, gap: .sleep) }
             }
             quality.loadDemo(samples, now: base.addingTimeInterval(3600))
             quality.paused = false
@@ -250,7 +251,7 @@ import SwiftUI
             d.engineer = "QA-Inspector-791"
             d.masks.insert(.engineer)
             d.minDevices = 68
-            d.qualityIP = IPv4.parse("192.168.1.23")
+            d.qualityIPs = [IPv4.parse("192.168.1.23")!]
             d.sections.remove(.diagnostics)
             d.note = "控制站代號23 (192.168.1.23) · " + example.note
             model.reportDraft = d
@@ -983,6 +984,45 @@ import SwiftUI
             Scenario(id: "32c-redaction", title: "遮蔽核對", expect: "比對原始欄位與客戶版。") {
                 mainWindow()?.setContentSize(NSSize(width: 1340, height: 860))
                 NotificationCenter.default.post(name: reviewReport, object: nil)
+            },
+            Scenario(id: "34a-window", title: "驗收時段", expect: "各設備分開判定，逾時與休眠分色。") {
+                deviceDemo(model, selection: selection, size: NSSize(width: 1300, height: 820), editing: false)
+                let start = Calendar.current.startOfDay(for: Date()).addingTimeInterval(14*3600)
+                var history = QualityHistory()
+                let devices = [1,2,21,41].map { IPv4.parse("192.168.1.\($0)")! }
+                for (i, ip) in devices.enumerated() {
+                    for t in stride(from: 0, to: 3600, by: 5) {
+                        let time = start.addingTimeInterval(Double(t))
+                        if i == 1 && (1200..<1680).contains(t) {
+                            if t == 1200 { history.interrupt("QA", at: time, ip: ip, gap: .sleep) }
+                            continue
+                        }
+                        let loss = i == 2 && t % 100 == 50
+                        history.record(ip, sample: PingSample(t: time, rtt: loss ? nil : Double(2+i*5)),
+                                       state: loss ? .warn : .ok, interval: 5)
+                    }
+                }
+                quality.loadDemo([:], now: start.addingTimeInterval(3600))
+                quality.history = history
+                let input = ReportInput(site: model.site, snapshots: [], evidence: [], history: history)
+                var draft = input.initial()
+                draft.sections = [.quality]
+                draft.qualityIPs.remove(devices[3])
+                model.reportDraft = draft
+                let report = AcceptanceReport(input, draft)
+                precondition(report.count(.fail) == 1 && report.count(.missing) == 1 && report.count(.pass) == 1)
+                let env = ProcessInfo.processInfo.environment
+                if let folder = env["NETSCAN_QA_DIR"] {
+                    let data = try! ReportPDF.render(report, logo: nil)
+                    let file = (env["NETSCAN_QA_PREFIX"] ?? "") + "window.pdf"
+                    try! data.write(to: URL(fileURLWithPath: folder).appendingPathComponent(file))
+                }
+                selection.wrappedValue = .report
+                try? await Task.sleep(for: .milliseconds(400))
+                NotificationCenter.default.post(name: showWindow, object: nil)
+            },
+            Scenario(id: "34b-window-narrow", title: "窄視窗驗收時段", expect: "門檻、時區及時間軸可見。") {
+                mainWindow()?.setContentSize(NSSize(width: 1000, height: 600))
             },
             Scenario(id: "33a-readonly", title: "工控唯讀", expect: "可讀取、寫入按鈕停用。") {
                 deviceDemo(model, selection: selection, size: NSSize(width: 1280, height: 810), editing: false, hostPage: true)

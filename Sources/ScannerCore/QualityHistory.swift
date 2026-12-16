@@ -11,6 +11,7 @@ public struct QualityHistory: Codable, Sendable {
         public var count: Int
         public var replies: Int
         public var sum: Double
+        var precise: Bool?
         public var average: Double? { replies > 0 ? sum / Double(replies) : nil }
         public func duration(in range: DateInterval) -> Double {
             max(0, min(end, range.end).timeIntervalSince(max(start, range.start)))
@@ -22,6 +23,7 @@ public struct QualityHistory: Codable, Sendable {
         public let time: Date
         public let text: String
         public let ip: UInt32?
+        public let gap: QualityBand?
     }
 
     public struct Outage: Identifiable, Sendable {
@@ -42,24 +44,25 @@ public struct QualityHistory: Codable, Sendable {
     public private(set) var notes: [Change] = []
     public private(set) var breaks: [Change] = []
     private var continuing: Set<UInt32> = []
-    private enum CodingKeys: CodingKey { case spans, routes, notes, breaks }
+    var blocks: [UInt32: [SampleBlock]]?
+    private enum CodingKeys: CodingKey { case spans, routes, notes, breaks, blocks }
 
     public init() {}
 
-    public mutating func interrupt(_ reason: String, at time: Date, ip: UInt32? = nil) {
+    public mutating func interrupt(_ reason: String, at time: Date, ip: UInt32? = nil, gap: QualityBand = .unsampled) {
         if let ip { continuing.remove(ip) } else { continuing.removeAll() }
-        breaks.append(Change(id: UUID(), time: time, text: reason, ip: ip))
+        breaks.append(Change(id: UUID(), time: time, text: reason, ip: ip, gap: gap))
     }
 
     public mutating func route(_ value: String, at time: Date) {
         guard routes.last?.text != value else { return }
-        routes.append(Change(id: UUID(), time: time, text: value, ip: nil))
+        routes.append(Change(id: UUID(), time: time, text: value, ip: nil, gap: nil))
     }
 
     public mutating func note(_ text: String, at time: Date, ip: UInt32?) {
         let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty else { return }
-        notes.append(Change(id: UUID(), time: time, text: value, ip: ip))
+        notes.append(Change(id: UUID(), time: time, text: value, ip: ip, gap: nil))
     }
 
     /// 回傳本次是否剛進入失聯狀態。
@@ -75,9 +78,14 @@ public struct QualityHistory: Codable, Sendable {
                 fresh = last.state != state
             }
         }
+        if blocks == nil { blocks = [:] }
+        if blocks?[ip]?.last?.canAppend(t, interval) != true {
+            blocks?[ip, default: []].append(SampleBlock(start: t, interval: interval))
+        }
+        if let index = blocks?[ip]?.indices.last { blocks?[ip]?[index].append(sample) }
         continuing.insert(ip)
         if fresh {
-            spans[ip, default: []].append(Span(start: t, end: t, state: state, count: 0, replies: 0, sum: 0))
+            spans[ip, default: []].append(Span(start: t, end: t, state: state, count: 0, replies: 0, sum: 0, precise: true))
         }
         let i = spans[ip]!.count - 1
         spans[ip]![i].count += 1
@@ -111,6 +119,13 @@ public struct QualityHistory: Codable, Sendable {
 
     public mutating func trim(before cutoff: Date) {
         for ip in Array(spans.keys) {
+            if let firstBlock = blocks?[ip]?.first, firstBlock.start < cutoff {
+                blocks?[ip]?.removeAll { $0.last < cutoff }
+                if let first = blocks?[ip]?.first, first.start < cutoff {
+                    blocks?[ip]?[0] = first.trimmed(before: cutoff)
+                }
+                if blocks?[ip]?.isEmpty == true { blocks?[ip] = nil }
+            }
             spans[ip]?.removeAll { $0.end < cutoff }
             guard let first = spans[ip]?.first else {
                 spans[ip] = nil
@@ -119,7 +134,7 @@ public struct QualityHistory: Codable, Sendable {
             }
             if first.start < cutoff {
                 // 跨越保留期限的區段只保留時間範圍，不延用過期統計。
-                spans[ip]![0] = Span(start: cutoff, end: first.end, state: first.state, count: 0, replies: 0, sum: 0)
+                spans[ip]![0] = Span(start: cutoff, end: first.end, state: first.state, count: 0, replies: 0, sum: 0, precise: first.precise)
             }
         }
         routes.removeAll { $0.time < cutoff }
