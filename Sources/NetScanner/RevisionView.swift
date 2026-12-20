@@ -107,6 +107,7 @@ struct RevisionView: View {
         var draft = version.draft
         // Freeze only the work package. Never substitute live site observations into an earlier revision.
         draft.sections = [.issues]
+        draft.includeAddressDiagnostics = false
         do { preview = try ReportPDF.render(AcceptanceReport(input, draft), logo: nil) }
         catch { self.error = error.localizedDescription }
     }

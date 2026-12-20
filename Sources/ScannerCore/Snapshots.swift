@@ -37,6 +37,7 @@ public struct ScanSnapshot: Codable, Identifiable, Sendable {
     public let arpUnavailable: Bool
     public let hosts: [SnapshotHost]
     public var topology: [Wire]?
+    public var addressLinks: [AddressSnapshot]?
 
     public init(siteID: String, name: String = "", time: Date = Date(), targets: [UInt32],
                 ports: [UInt16], observed: [SnapshotHost], favoritesOnly: Bool = false,

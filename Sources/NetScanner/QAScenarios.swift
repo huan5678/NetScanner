@@ -9,6 +9,8 @@ import SwiftUI
     static let snapshotFolder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     static let showHistory = Notification.Name("QAShowSnapshotHistory")
     static var sidebarChanges = 0
+    static let dualHistory = Notification.Name("QADualHistory")
+    static let dualPDF = Notification.Name("QADualPDF")
     static let showTopologyChanges = Notification.Name("TopologyChanges")
     static let ipamTable = Notification.Name("QAIPAMTable")
     static let ipamFocus = Notification.Name("QAIPAMFocus")
@@ -98,6 +100,10 @@ import SwiftUI
             var entry = ["id": prefix + sc.id, "title": sc.title, "expect": sc.expect, "image": file]
             if let d = defaultButtonTitle(), !d.isEmpty { entry["auto"] = "對話框的預設按鈕（Return）：\(d)" }
             manifest.append(entry)
+            if sc.id == "44d-redacted" {
+                NotificationCenter.default.post(name: dualPDF, object: nil)
+                try? await Task.sleep(for: .milliseconds(380))
+            }
             if sc.id == "32c-redaction" {
                 NotificationCenter.default.post(name: reviewReport, object: nil)
                 try? await Task.sleep(for: .milliseconds(450))
@@ -332,6 +338,57 @@ import SwiftUI
         }
         session.traffic.loadDemo(interfaces,readings:readings)
         precondition(first[0].port.panelPort(session.traffic.ports,layout:session.traffic.layout)?.index == 2)
+    }
+
+    static func dualDemo(_ model: AppModel) async {
+        let t = Date()
+        let addresses = ["192.0.2.21","2001:db8:1234:abcd:1234:5678:90ab:cdef","fe80::21%en0","fe80::21%en5","2001:db8::90"].map { DeviceAddress($0)! }
+        let asset = UUID()
+        var owner = asset
+        model.assets.change { ledger in
+            owner = try ledger.addManual(name:"PLC-A", address:addresses[0], at:t.addingTimeInterval(-12000))
+            for address in addresses.dropFirst(2) {
+                try ledger.associate(AssetEvidence(source:.manual,sourceID:UUID().uuidString,address:address,
+                                       observed:t.addingTimeInterval(-7200),name:"PLC-A"),with:owner)
+            }
+        }
+        for i in 0...1 {
+            if i == 1 {
+                model.assets.change { ledger in
+                    let old = ledger.links.first { $0.evidence.address == addresses[4] }!.id
+                    try ledger.associate(AssetEvidence(source:.manual,sourceID:UUID().uuidString,address:addresses[1],
+                                           observed:t.addingTimeInterval(-900),name:"PLC-A"),with:owner,replacing:old)
+                }
+            }
+            var snapshot = ScanSnapshot(siteID:model.site.id,name:"S\(i+1)",time:t.addingTimeInterval(i == 0 ? -3600 : 0),
+                                        targets:[],ports:[],observed:[])
+            snapshot.addressLinks = model.assets.ledger.assets.compactMap(\.addressSnapshot)
+            try! await model.archive.save(snapshot)
+        }
+        for i in 0..<40 {
+            let address = i == 0 ? addresses[0] : i == 1 ? addresses[2] : i == 2 ? addresses[3] : addresses[1]
+            let loss = i == 16
+            let result = AddressReading(siteID:model.site.id,asset:owner,address:address,time:t.addingTimeInterval(Double(i-39)*5),
+                                        route:i == 2 ? nil : "en0",gateway:"fe80::ffff%en0",latency:loss || i == 2 ? nil : 3.2 + sin(Double(i)),
+                                        status:i == 2 ? .noRoute : loss ? .timeout : .reply)
+            model.addressHistory.append(result)
+        }
+        let readings = model.addressHistory.readings.filter { $0.asset == owner }
+        let input = ReportInput(site:model.site,snapshots:[],evidence:[],history:.init(),addresses:readings)
+        var draft = input.initial()
+        draft.project = "Plant A"
+        draft.sections = []
+        draft.includeAddressDiagnostics = true
+        draft.note = "192.0.2.21 · fe80::21%en0 · [2001:0db8:1234:abcd:1234:5678:90ab:cdef]"
+        saveDemoReport(AcceptanceReport(input,draft),name:"dual")
+        draft.masks.remove(.ip)
+        saveDemoReport(AcceptanceReport(input,draft),name:"dual-internal")
+        let env = ProcessInfo.processInfo.environment
+        if let folder = env["NETSCAN_QA_DIR"] {
+            let csv = SiteCSV.encode(AddressReading.csv(readings,mask:true))
+            let name = (env["NETSCAN_QA_PREFIX"] ?? "") + "dual.csv"
+            try! csv.write(to: URL(fileURLWithPath:folder).appendingPathComponent(name),atomically:true,encoding:.utf8)
+        }
     }
 
     // MARK: 情景
@@ -1494,6 +1551,22 @@ import SwiftUI
             Scenario(id: "43d-large", title: "網路拓樸", expect: "127") {
                 mainWindow()?.setContentSize(NSSize(width: 1310, height: 810))
                 await topologyDemo(model,extra:120)
+            },
+            Scenario(id: "44a-dual", title: "雙協定設備", expect: "IPv6") {
+                mainWindow()?.setContentSize(NSSize(width:1250,height:800))
+                await dualDemo(model)
+                selection.wrappedValue = .dual
+            },
+            Scenario(id: "44b-history", title: "位址紀錄", expect: "同一設備換址") {
+                NotificationCenter.default.post(name: dualHistory, object: nil)
+            },
+            Scenario(id: "44c-narrow", title: "雙協定設備", expect: "窄視窗") {
+                NotificationCenter.default.post(name: dualHistory, object: nil)
+                mainWindow()?.setContentSize(NSSize(width:1000,height:600))
+            },
+            Scenario(id: "44d-redacted", title: "遮蔽核對", expect: "IP") {
+                mainWindow()?.setContentSize(NSSize(width:1250,height:800))
+                NotificationCenter.default.post(name: dualPDF, object: nil)
             },
             Scenario(id: "26a-sites", title: "案場工作區：多個符合",
                      expect: "工具列顯示台中一廠，兩組設定檔符合相同網段，未自動切換。") {
