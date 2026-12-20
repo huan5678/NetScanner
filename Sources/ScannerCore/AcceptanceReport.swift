@@ -140,7 +140,7 @@ public struct EvidenceArchive: Sendable {
     }
 }
 
-public enum ReportSection: CaseIterable, Sendable {
+public enum ReportSection: String, Codable, CaseIterable, Sendable {
     case inventory, changes, quality, diagnostics, traffic, modbus, issues
     public var title: String {
         switch self {
@@ -155,7 +155,7 @@ public enum ReportSection: CaseIterable, Sendable {
     }
 }
 
-public enum ReportMask: CaseIterable, Sendable {
+public enum ReportMask: String, Codable, CaseIterable, Sendable {
     case ip, mac, name, engineer
     public var title: String {
         switch self {
@@ -167,7 +167,7 @@ public enum ReportMask: CaseIterable, Sendable {
     }
 }
 
-public enum ReportVerdict: CaseIterable, Sendable {
+public enum ReportVerdict: String, Codable, CaseIterable, Sendable {
     case pass, fail, missing
     public var title: String {
         switch self {
@@ -178,8 +178,8 @@ public enum ReportVerdict: CaseIterable, Sendable {
     }
 }
 
-public struct ManualCheck: Identifiable, Equatable, Sendable {
-    public let id = UUID()
+public struct ManualCheck: Codable, Identifiable, Equatable, Sendable {
+    public private(set) var id = UUID()
     public var title = ""
     public var condition = ""
     public var result = ""
@@ -188,7 +188,7 @@ public struct ManualCheck: Identifiable, Equatable, Sendable {
     public init() {}
 }
 
-public struct ReportDraft: Equatable, Sendable {
+public struct ReportDraft: Codable, Equatable, Sendable {
     public var project = ""
     public var engineer = ""
     public var date = Date()
@@ -222,7 +222,9 @@ public struct ReportInput: Sendable {
     public let snapshots: [ScanSnapshot]
     public let evidence: [ReportEvidence]
     public let history: QualityHistory
-    public init(site: Site, snapshots: [ScanSnapshot], evidence: [ReportEvidence], history: QualityHistory) {
+    public let inspection: InspectionProject?
+    public init(site: Site, snapshots: [ScanSnapshot], evidence: [ReportEvidence], history: QualityHistory, inspection: InspectionProject? = nil) {
+        self.inspection = inspection?.siteID == site.id ? inspection : nil
         var displaySite = site
         if site.id == Site.legacyID && ReportLanguage.translations("預設案場").contains(site.name) {
             displaySite.name = String(localized: "預設案場")
@@ -259,6 +261,7 @@ public struct ReportFilter {
             .sorted { $0.time > $1.time }.flatMap(\.hosts)
         var values = Set<String>()
         if draft.masks.contains(.name) {
+            for device in input.inspection?.devices ?? [] { values.insert(device.name) }
             for name in input.evidence.compactMap(\.dnsName) { values.insert(name) }
             for host in input.snapshots.flatMap(\.hosts) {
                 if let alias = host.alias { values.insert(alias) }
@@ -311,6 +314,8 @@ public struct AcceptanceReport: Sendable {
         public let result: WindowResult
     }
     public let timelines: [Timeline]
+    public let inspectionSummary: String?
+    public let inspectionCount: Int
     public func count(_ status: ReportVerdict) -> Int { checks.filter { $0.verdict == status }.count }
     public var overall: ReportVerdict {
         if count(.fail) > 0 { return .fail }
@@ -457,6 +462,31 @@ public struct AcceptanceReport: Sendable {
             table(section, caption, [String(localized: "名稱"),String(localized: "採樣時間"),String(localized: "結果"),String(localized: "狀態")],
                   readings.map { [source.displayLabel($0), stamp($0.time), measured($0), $0.status?.title ?? "—"] })
         }
+        inspectionCount = input.inspection?.tasks.count ?? 0
+        if let work = input.inspection {
+            inspectionSummary = ([String(localized: "必測項") + " \(work.tasks.count)"] + InspectionStatus.allCases.map {
+                $0.title + " \(work.count($0))"
+            }).joined(separator: "  ·  ")
+            let caption = clean(work.client) + " · v\(work.conditionVersion)"
+            var history: [[String]] = []
+            for (i, device) in work.devices.enumerated() {
+                let name = d.masks.contains(.name) ? "#\(i+1)" : clean(device.name)
+                let target = name + " · " + clean(device.ip)
+                for item in device.tasks {
+                    let sample = item.samples.last
+                    let source = target + (sample.map { "\n" + stamp($0.time) } ?? "")
+                    let verdict: ReportVerdict = item.status == .pass ? .pass : item.status == .fail ? .fail : .missing
+                    results.append(Check(title: item.kind.title, source: source,
+                                         measured: clean(sample?.text ?? item.status.title),
+                                         condition: item.rule.text(item.kind), verdict: verdict))
+                    for reading in item.samples {
+                        history.append([target, item.kind.title, stamp(reading.time), clean(reading.text) + " · " + reading.id.uuidString])
+                    }
+                }
+            }
+            table(.inventory, caption, [String(localized: "設備"), String(localized: "驗收項目"),
+                                        String(localized: "採樣時間"), String(localized: "量測證據")], history, sanitized: true)
+        } else { inspectionSummary = nil }
         for item in d.manual {
             let incomplete = [item.title,item.condition,item.result].contains { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
             results.append(Check(title: clean(item.title), source: stamp(item.time), measured: clean(item.result),

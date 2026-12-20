@@ -171,7 +171,12 @@ import SwiftUI
         paragraph(report.project, size: 21, bold: true)
         paragraph([report.site, report.date, report.engineer].filter { !$0.isEmpty }.joined(separator: "   /   "), color: gray)
         let totals = ReportVerdict.allCases.map { "\($0.title)  \(report.count($0))" }.joined(separator: "     ·     ")
-        paragraph(totals, size: 14, bold: true)
+        if let inspection = report.inspectionSummary {
+            paragraph(inspection, size: 13, bold: true)
+        }
+        if report.inspectionSummary == nil || report.checks.count != report.inspectionCount {
+            paragraph(totals, size: 14, bold: true)
+        }
         paragraph(String(localized: "整體判定") + "　" + report.overall.title, size: 12, bold: true, color: report.overall == .pass ? green : accent)
         y += 6
         table([String(localized: "驗收項目"), String(localized: "來源與採樣時間"), String(localized: "結果"),

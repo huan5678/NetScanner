@@ -130,6 +130,12 @@ Consecutive failures of the same type appear as one event. A successful read aft
 
 </details>
 
+### Track required checks before leaving a site
+
+Open **Inspections**, create a project and add devices or import the [example CSV](docs/inspection.csv). Use the current site name or site ID in the first column. Review conflicts before adding valid rows. Select required checks per device. Review the exact targets before authorizing read-only latency or service checks. Label and wiring checks require a manual result.
+
+Click a count to filter the matrix. **Open items** includes failures, missing evidence and checks not yet run. Cancel and resume without repeating completed work. A duplicate starts without results or permissions. Open the acceptance report from the project to keep its draft, evidence IDs and criteria together.
+
 ### Prepare a client acceptance report
 
 Select the site in the toolbar. Save scan snapshots and use **Save for report** on Network Diagnostics, Modbus or Traffic after a check. These copies are stored locally per site. Connection Quality uses the monitoring history available when you open the report. Preview and export use local data without querying devices.
