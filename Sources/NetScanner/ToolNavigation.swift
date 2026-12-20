@@ -35,7 +35,8 @@ struct ToolSection: Identifiable {
         ToolSection(id: "monitoring", title: String(localized: "監測與診斷"), tools: [
             .init(.quality, String(localized: "連線品質"), "waveform.path.ecg"),
             .init(.diagnostics, String(localized: "網路診斷"), "stethoscope"),
-            .init(.clockHealth, String(localized: "時間偏差"), "clock.badge.checkmark")
+            .init(.clockHealth, String(localized: "時間偏差"), "clock.badge.checkmark"),
+            .init(.certificates, String(localized: "TLS 憑證"), "checkmark.seal")
         ]),
         ToolSection(id: "industrial", title: String(localized: "工控工具"), tools: [
             .init(.simulator, String(localized: "解碼模擬器"), "function")

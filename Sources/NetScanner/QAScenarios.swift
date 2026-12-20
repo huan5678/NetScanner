@@ -10,6 +10,7 @@ import SwiftUI
     static let showHistory = Notification.Name("QAShowSnapshotHistory")
     static var sidebarChanges = 0
     static let changeSimulation = Notification.Name("ChangeSimulation")
+    static let certificateSelection = Notification.Name("CertificateSelection")
     static let clockSelection = Notification.Name("ClockSelection")
     static let showLabels = Notification.Name("ShowLabels")
     static let dualHistory = Notification.Name("QADualHistory")
@@ -1672,6 +1673,26 @@ import SwiftUI
             Scenario(id:"48c-narrow",title:"時間偏差",expect:"誤差跨越門檻") {
                 mainWindow()?.setContentSize(NSSize(width:1000,height:600))
                 NotificationCenter.default.post(name:clockSelection,object:model.clockHealth.log.value[3].id)
+            },
+            Scenario(id:"49a-tls",title:"TLS 憑證",expect:"名稱、信任及效期") {
+                mainWindow()?.setContentSize(NSSize(width:1220,height:800))
+                let items = (0...2).map(CertificateObservation.fixture)
+                model.certificates.catalog.change { entries in
+                    entries = items.map { item in
+                        var entry = CertificateEntry(service:item.service)
+                        entry.record(item)
+                        _ = entry.update(at:Date())
+                        return entry
+                    }
+                }
+                selection.wrappedValue = .certificates
+            },
+            Scenario(id:"49b-mismatch",title:"TLS 憑證",expect:"名稱不符，信任獨立") {
+                NotificationCenter.default.post(name:certificateSelection,object:model.certificates.catalog.value[1].id)
+            },
+            Scenario(id:"49c-narrow",title:"TLS 憑證",expect:"窄視窗與過期") {
+                mainWindow()?.setContentSize(NSSize(width:1000,height:600))
+                NotificationCenter.default.post(name:certificateSelection,object:model.certificates.catalog.value[2].id)
             },
             Scenario(id: "26a-sites", title: "案場工作區：多個符合",
                      expect: "工具列顯示台中一廠，兩組設定檔符合相同網段，未自動切換。") {
