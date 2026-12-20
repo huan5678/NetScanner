@@ -95,6 +95,7 @@ enum SidebarItem: Hashable {
     case groups
     case assets
     case overview
+    case racks
     case routines
     case incidents
     case wifi
@@ -127,6 +128,8 @@ enum SidebarItem: Hashable {
     var incidentAnchor: Date?
     var incidentDraft: IncidentCase?
     let cases: SiteRecord<[IncidentCase]>
+    let racks: SiteRecord<RackLedger>
+    var cableFocus: UUID?
     var overviewID: UUID?
     let assets: AssetBook
     let addressHistory: AddressHistory
@@ -160,6 +163,7 @@ enum SidebarItem: Hashable {
         let base = URL.applicationSupportDirectory.appendingPathComponent(Bundle.main.bundleIdentifier ?? "NetScanner")
         #endif
         storageBase = base
+        racks = SiteRecord(base: base, siteID: site.id, name: "racks", initial: RackLedger())
         cases = SiteRecord(base: base, siteID: site.id, name: "incidents", initial: [])
         wifi = WirelessWatch(base: base, siteID: site.id)
         services = ServiceWatch(base: base, siteID: site.id)
@@ -678,6 +682,7 @@ struct ContentView: View {
         case .wifi: WiFiView(model: model, quality: quality, search: search)
         case .incidents: IncidentView(model: model, quality: quality, search: search)
         case .routines: RoutineView(model: model, book: model.inspections, search: search, selection: $selection)
+        case .racks: RackView(model: model, search: $search, selection: $selection)
         case .overview: DeviceOverviewView(model: model, quality: quality, search: search, selection: $selection)
         case .assets: AssetView(model: model, search: search) { id in
             model.overviewID = id
