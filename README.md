@@ -35,6 +35,12 @@ Only use NetScanner on networks you own or have permission to maintain. To chang
 
 ## Field workflows
 
+### Review an HTTPS certificate
+
+In **TLS certificates**, enter a managed host and optional port, then click **Check certificate**. The app inspects the presented certificate during the handshake and ends the connection without sending an HTTP request. Review SAN, validity and macOS chain trust separately. Trust evaluation uses locally available issuers. The tool never installs certificates.
+
+Reminders use the last observed certificate while the site is open. Set comma-separated day limits and optionally enable system notifications. Recheck after renewal. A new fingerprint starts a new reminder cycle.
+
 ### Check the time before comparing events
 
 In **Clock offset**, enter one authorized NTP name or IP and a limit in milliseconds. Measure once or enable **64 s** to repeat until stopped. Measurements use UDP 123 and leave the system clock unchanged. A positive offset means the source is ahead of the Mac. A borderline reading needs another measurement. The estimated uncertainty includes path delay, server precision and reported root dispersion.
