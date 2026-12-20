@@ -35,6 +35,12 @@ Only use NetScanner on networks you own or have permission to maintain. To chang
 
 ## Field workflows
 
+### Check an application response or DNS answer
+
+In **Service health**, choose HTTP or a DNS record type. Set the expected HTTP status or the resolver IP, expected A, AAAA or CNAME and minimum TTL. Enter the latency limit in milliseconds. Mark the VPN state before measuring. Compare success rates for matching conditions and save the selected result under **Diagnostics** in the acceptance report.
+
+Only use an authorized, read-only health endpoint. GET stops at the response headers, never follows redirects and does not use cookies or credentials. URLs cannot include a query or fragment. Paths are stored locally, so keep sensitive data out of them. Missing timing fields stay blank. The optional 60-second interval runs until stopped or the site or policy changes.
+
 ### Review an HTTPS certificate
 
 In **TLS certificates**, enter a managed host and optional port, then click **Check certificate**. The app inspects the presented certificate during the handshake and ends the connection without sending an HTTP request. Review SAN, validity and macOS chain trust separately. Trust evaluation uses locally available issuers. The tool never installs certificates.

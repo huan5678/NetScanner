@@ -11,6 +11,7 @@ import SwiftUI
     static var sidebarChanges = 0
     static let changeSimulation = Notification.Name("ChangeSimulation")
     static let certificateSelection = Notification.Name("CertificateSelection")
+    static let showDNS = Notification.Name("ShowDNS")
     static let clockSelection = Notification.Name("ClockSelection")
     static let showLabels = Notification.Name("ShowLabels")
     static let dualHistory = Notification.Name("QADualHistory")
@@ -1693,6 +1694,19 @@ import SwiftUI
             Scenario(id:"49c-narrow",title:"TLS 憑證",expect:"窄視窗與過期") {
                 mainWindow()?.setContentSize(NSSize(width:1000,height:600))
                 NotificationCenter.default.post(name:certificateSelection,object:model.certificates.catalog.value[2].id)
+            },
+            Scenario(id:"50a-http",title:"服務健康",expect:"503 應判定失敗") {
+                mainWindow()?.setContentSize(NSSize(width:1240,height:820))
+                model.services.log.change { samples in samples = (0...5).map { ServiceSample.fixture($0,dns:false) } }
+                selection.wrappedValue = .services
+            },
+            Scenario(id:"50b-dns",title:"解析器",expect:"A 與 TTL") {
+                model.services.log.change { samples in samples += (0...5).map { ServiceSample.fixture($0,dns:true) } }
+                try? await Task.sleep(for:.milliseconds(200))
+                NotificationCenter.default.post(name:showDNS,object:nil)
+            },
+            Scenario(id:"50c-narrow",title:"服務健康",expect:"VPN 前後對照") {
+                mainWindow()?.setContentSize(NSSize(width:1000,height:600))
             },
             Scenario(id: "26a-sites", title: "案場工作區：多個符合",
                      expect: "工具列顯示台中一廠，兩組設定檔符合相同網段，未自動切換。") {

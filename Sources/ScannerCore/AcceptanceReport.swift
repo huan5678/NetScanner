@@ -58,6 +58,7 @@ public struct ReportEvidence: Codable, Identifiable, Sendable {
         }
     }
     public var displaySource: String {
+        if let serviceContext { return source + " · " + serviceContext.title }
         let parts = source.components(separatedBy: " · ")
         switch kind {
         case .traffic where parts.count == 3 && parts[1] == "IF-MIB" && parts[2] == "5 min":
@@ -104,8 +105,11 @@ public struct ReportEvidence: Codable, Identifiable, Sendable {
     public let readings: [Reading]
     public let dnsName: String?
     public let pollEvents: [PollEvent]?
+    public let serviceNames: [String]?
+    public let serviceContext: ServiceCheck.Environment?
 
-    public init(siteID: String, kind: Kind, source: String, time: Date, readings: [Reading], dnsName: String? = nil, pollEvents: [PollEvent]? = nil) {
+    public init(siteID: String, kind: Kind, source: String, time: Date, readings: [Reading], dnsName: String? = nil, pollEvents: [PollEvent]? = nil,
+                serviceNames: [String]? = nil, serviceContext: ServiceCheck.Environment? = nil) {
         id = UUID()
         self.siteID = siteID
         self.kind = kind
@@ -114,6 +118,8 @@ public struct ReportEvidence: Codable, Identifiable, Sendable {
         self.readings = readings
         self.dnsName = dnsName
         self.pollEvents = pollEvents
+        self.serviceNames = serviceNames
+        self.serviceContext = serviceContext
     }
 }
 
@@ -267,6 +273,7 @@ public struct ReportFilter {
         var values = Set<String>()
         if draft.masks.contains(.name) {
             for device in input.inspection?.devices ?? [] { values.insert(device.name) }
+            for item in input.evidence { values.formUnion(item.serviceNames ?? []) }
             for name in input.evidence.compactMap(\.dnsName) { values.insert(name) }
             for host in input.snapshots.flatMap(\.hosts) {
                 if let alias = host.alias { values.insert(alias) }
