@@ -14,6 +14,8 @@ import SwiftUI
     private let context: CGContext
     private let logo: NSImage?
     private var heading = String(localized:"網路工程驗收報告")
+    private var runningFooter: String?
+    private var totalPages: Int?
     private var page = 0
     private var y: CGFloat = 0
     private let bottom: CGFloat = 776
@@ -81,8 +83,12 @@ import SwiftUI
 
     static func save(_ data: Data, panel: NSSavePanel, allowed: () -> Bool) async throws -> Bool {
         guard await panel.begin() == .OK, let url = panel.url, allowed() else { return false }
-        try data.write(to: url, options: .atomic)
+        try writeApproved(data,to:url)
         return true
+    }
+
+    static func writeApproved(_ bytes: Data, to url: URL) throws {
+        try bytes.write(to:url,options:.atomic)
     }
 
     static func rasterLogo(_ image: NSImage) -> NSImage? {
@@ -111,15 +117,22 @@ import SwiftUI
             logo.draw(in: CGRect(x: 40,y: 26,width: logo.size.width * scale,height: logo.size.height * scale),
                       from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
         } else { text("NetScanner", x: 40, y: 35, size: 13, bold: true) }
-        text(heading, x: 330, y: 37, size: 11, bold: true)
+        let headingLines = lines(heading,width:300,size:10,bold:true)
+        for (i,line) in headingLines.prefix(3).enumerated() {
+            text(line,x:255,y:23+CGFloat(i)*12,size:10,bold:true)
+        }
         fill(CGRect(x: 40, y: 64, width: width, height: 1.6), ink)
         y = 80
     }
 
     private func finishPage() {
         fill(CGRect(x: 40, y: 792, width: width, height: 1), pale)
-        text("NetScanner   /   " + heading, x: 40, y: 802, size: 9, color: gray)
-        text(String(page), x: 520, y: 802, size: 9, color: gray)
+        let footer = runningFooter ?? "NetScanner   /   " + heading
+        for (i,line) in lines(footer,width:420,size:9).prefix(2).enumerated() {
+            text(line,x:40,y:802+CGFloat(i)*11,size:9,color:gray)
+        }
+        let folio = totalPages.map { "\(page) / \($0)" } ?? String(page)
+        text(folio,x:500,y:802,size:9,color:gray)
         NSGraphicsContext.restoreGraphicsState()
         context.restoreGState()
         context.endPDFPage()
@@ -277,6 +290,7 @@ import SwiftUI
 
 struct ReportPreview: NSViewRepresentable {
     let data: Data
+    var startPage: Int? = nil
     func makeNSView(context: Context) -> PDFView {
         let view = PDFView()
         view.displayMode = .singlePageContinuous
@@ -286,10 +300,114 @@ struct ReportPreview: NSViewRepresentable {
     func updateNSView(_ view: PDFView, context: Context) {
         guard context.coordinator.last != data else { return }
         context.coordinator.last = data
-        let page = view.currentPage.flatMap { view.document?.index(for: $0) } ?? 0
+        let page = startPage ?? view.currentPage.flatMap { view.document?.index(for: $0) } ?? 0
         view.document = PDFDocument(data: data)
         if let next = view.document?.page(at: min(page, max(0,(view.document?.pageCount ?? 1) - 1))) { view.go(to: next) }
     }
     final class Coordinator { var last: Data? }
     func makeCoordinator() -> Coordinator { Coordinator() }
+}
+
+extension ReportPDF {
+    /// Paginate with the actual fonts and image sizes before filling the table of contents.
+    static func delivery(_ document: DeliveryDocument) throws -> Data {
+        typealias Index = [DeliveryChapter:Int]
+        func render(_ contents: Index, total: Int?) throws -> (Data,Index,Int) {
+            let buffer = NSMutableData()
+            var media = CGRect(x:0,y:0,width:595,height:842)
+            guard let out = CGDataConsumer(data:buffer), let ctx = CGContext(consumer:out,mediaBox:&media,nil) else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+            let layout = document.layout
+            let logo = layout.logo.flatMap { NSImage(data:$0) }.flatMap(ReportPDF.rasterLogo)
+            let doc = ReportPDF(ctx,logo:logo)
+            doc.totalPages = total
+            let title = String(localized:"工程報告")
+            doc.heading = layout.header.isEmpty ? title : layout.header
+            doc.runningFooter = layout.footer.isEmpty ? "NetScanner  /  " + title : layout.footer
+            doc.beginPage()
+            doc.y = 214
+            if !layout.brand.isEmpty { doc.paragraph(layout.brand,size:17,bold:true,color:doc.gray) }
+            doc.paragraph(layout.title.isEmpty ? title : layout.title,size:26,bold:true)
+            doc.y += 9
+            doc.fill(CGRect(x:40,y:doc.y,width:515,height:3),doc.accent)
+            doc.y += 23
+            doc.paragraph(layout.audience.title,size:16,bold:true)
+            doc.paragraph(document.date.formatted(date:.long,time:.omitted),size:13)
+            doc.y = max(doc.y,660)
+            doc.paragraph(String(localized:"設備以代號呈現。照片與品牌內容由交付人核對。"),color:doc.gray)
+            doc.beginPage()
+            doc.paragraph(String(localized:"目錄"),size:21,bold:true)
+            doc.y += 14
+            for (i,chapter) in document.chapters.enumerated() {
+                doc.text(String(format:"%02d",i+1),x:40,y:doc.y,size:12,bold:true,color:doc.accent)
+                doc.text(chapter.kind.title,x:95,y:doc.y,size:13,bold:true)
+                doc.text(contents[chapter.kind].map(String.init) ?? "—",x:518,y:doc.y,size:12,bold:true)
+                doc.y += 30
+                doc.fill(CGRect(x:40,y:doc.y,width:515,height:0.8),doc.pale)
+                doc.y += 15
+            }
+            var starts = Index()
+            for (i,chapter) in document.chapters.enumerated() {
+                doc.beginPage()
+                starts[chapter.kind] = doc.page
+                doc.paragraph(String(format:"%02d   ",i+1) + chapter.kind.title,size:19,bold:true)
+                doc.y += 8
+                for block in chapter.blocks {
+                    switch block {
+                    case .text(let line): doc.paragraph(line,size:12)
+                    case .table(let head,let rows,let proportions): doc.table(head,rows,weights:proportions)
+                    case .pictures(let pictures): doc.drawPictures(pictures)
+                    case .elevation(let count,let items): doc.drawRack(count,items:items)
+                    }
+                }
+            }
+            doc.finishPage()
+            ctx.closePDF()
+            return (buffer as Data,starts,doc.page)
+        }
+        let (_,index,count) = try render([:],total:nil)
+        let (data,actual,pages) = try render(index,total:count)
+        guard actual == index, pages == count, PDFDocument(data:data)?.pageCount == count else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        return data
+    }
+
+    private func drawPictures(_ photos: [DeliveryDocument.Picture]) {
+        if y + 271 > bottom { beginPage() }
+        let column: CGFloat = photos.count == 2 ? 250 : 515
+        for (i,photo) in photos.enumerated() {
+            let x = 40 + CGFloat(i)*(column+15)
+            text(photo.label,x:x,y:y,size:11,bold:true)
+            let frame = CGRect(x:x,y:y+25,width:column,height:213)
+            fill(frame,pale)
+            if let image = NSImage(data:photo.pixels), image.size.width > 0, image.size.height > 0 {
+                let ratio = min(frame.width/image.size.width,frame.height/image.size.height)
+                let w = image.size.width*ratio, h = image.size.height*ratio
+                image.draw(in:CGRect(x:frame.midX-w/2,y:frame.midY-h/2,width:w,height:h),
+                           from:.zero,operation:.copy,fraction:1,respectFlipped:true,hints:nil)
+            }
+        }
+        y += 260
+    }
+
+    private func drawRack(_ count: Int,items: [DeliveryDocument.Position]) {
+        let step = min(32,550/CGFloat(max(1,count)))
+        let top = y
+        for u in 1...count {
+            let origin = top+CGFloat(count-u)*step
+            text("U\(u)",x:40,y:origin,size:min(10,step*0.75),color:gray)
+            fill(CGRect(x:82,y:origin,width:465,height:step-0.65),pale)
+        }
+        for item in items {
+            let rowY = top+CGFloat(count-item.top)*step
+            let height = CGFloat(item.top-item.bottom+1)*step-0.65
+            fill(CGRect(x:82,y:rowY,width:465,height:height),ink)
+            let size = min(11,step*0.74)
+            text(item.label,x:92,y:rowY+(height-1.2*size)/2,size:size,bold:true,color:.white)
+        }
+        y = top+CGFloat(count)*step+14
+        paragraph(String(localized:"機櫃圖依手動配置繪製，線材未經自動認證。"),color:gray)
+    }
 }

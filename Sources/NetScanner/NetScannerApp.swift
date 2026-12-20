@@ -95,6 +95,7 @@ enum SidebarItem: Hashable {
     case groups
     case assets
     case overview
+    case delivery
     case racks
     case routines
     case incidents
@@ -130,6 +131,7 @@ enum SidebarItem: Hashable {
     let cases: SiteRecord<[IncidentCase]>
     let racks: SiteRecord<RackLedger>
     var cableFocus: UUID?
+    let deliveryTemplates: SiteRecord<[DeliveryTemplate]>
     var overviewID: UUID?
     let assets: AssetBook
     let addressHistory: AddressHistory
@@ -163,6 +165,7 @@ enum SidebarItem: Hashable {
         let base = URL.applicationSupportDirectory.appendingPathComponent(Bundle.main.bundleIdentifier ?? "NetScanner")
         #endif
         storageBase = base
+        deliveryTemplates = SiteRecord(base: base, siteID: site.id, name: "deliveryTemplates", initial: [])
         racks = SiteRecord(base: base, siteID: site.id, name: "racks", initial: RackLedger())
         cases = SiteRecord(base: base, siteID: site.id, name: "incidents", initial: [])
         wifi = WirelessWatch(base: base, siteID: site.id)
@@ -683,6 +686,7 @@ struct ContentView: View {
         case .incidents: IncidentView(model: model, quality: quality, search: search)
         case .routines: RoutineView(model: model, book: model.inspections, search: search, selection: $selection)
         case .racks: RackView(model: model, search: $search, selection: $selection)
+        case .delivery: DeliveryView(model: model)
         case .overview: DeviceOverviewView(model: model, quality: quality, search: search, selection: $selection)
         case .assets: AssetView(model: model, search: search) { id in
             model.overviewID = id
@@ -739,7 +743,7 @@ struct ContentView: View {
             hostBusy: session?.busy ?? false,
             decoding: session?.modbus.preview != nil,
             editingDevice: host.map { model.deviceDraft?.matches($0) == true } ?? false,
-            hasHosts: !model.hosts.isEmpty && page != .snapshots && page != .report && page != .groups && page != .assets && page != .ipam && page != .topology && page != .dual && page != .inspections && page != .replay,
+            hasHosts: !model.hosts.isEmpty && (hostKey != nil || [.all,.favorites,.local,.routes,.diagnostics,.quality].contains(page)),
             hasFavorites: !model.favorites.isEmpty,
             isFavorite: host.map { model.favoriteKey(for: $0) != nil } ?? false,
             scan: { selection = .all; model.startScan() },
@@ -871,6 +875,8 @@ struct SidebarView: View {
                 }
             }
             .listStyle(.sidebar)
+            // AppKit must not reuse the old outline while a new favorites section replaces host rows.
+            .id(model.favorites.isEmpty)
     }
 }
 
