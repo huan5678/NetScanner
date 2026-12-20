@@ -32,12 +32,16 @@ public struct LabelRegister: Codable, Sendable {
     }
 
     public func resolve(_ text: String, in assets: [Asset]) -> UUID? {
+        resolve(text,allowed:Set(assets.filter { !$0.candidate }.map(\.id)))
+    }
+
+    public func resolve(_ text: String, allowed: Set<UUID>) -> UUID? {
         let token = text.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         guard token.utf8.count == 40, token.hasPrefix("NS1-"),
               let value = UUID(uuidString:String(token.dropFirst(4))),
               let id = active.first(where: { $0.value == value })?.key,
               code(for:id) == token,
-              assets.contains(where: { $0.id == id && !$0.candidate }) else { return nil }
+              allowed.contains(id) else { return nil }
         return id
     }
 

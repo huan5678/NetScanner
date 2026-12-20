@@ -17,6 +17,7 @@ import SwiftUI
     static let wifiMode = Notification.Name("WiFiMode")
     static let caseDemo = Notification.Name("CaseDemo")
     static let routineMode = Notification.Name("RoutineMode")
+    static let rackMode = Notification.Name("RackMode")
     static let clockSelection = Notification.Name("ClockSelection")
     static let showLabels = Notification.Name("ShowLabels")
     static let dualHistory = Notification.Name("QADualHistory")
@@ -356,6 +357,52 @@ import SwiftUI
         }
         session.traffic.loadDemo(interfaces,readings:readings)
         precondition(first[0].port.panelPort(session.traffic.ports,layout:session.traffic.layout)?.index == 2)
+    }
+
+    static func rackDemo(_ model: AppModel) {
+        var room = RackLedger()
+        var rack = Cabinet()
+        rack.name = "R-01"
+        rack.units = 16
+        try! room.put(rack)
+        var patch = RackMount(cabinet:rack.id)
+        patch.name = "PP-01"
+        patch.start = 14
+        patch.panel = true
+        patch.ports = 12
+        var sw = RackMount(cabinet:rack.id)
+        sw.name = "SW-01"
+        sw.start = 12
+        sw.ports = 24
+        var storage = RackMount(cabinet:rack.id)
+        storage.name = "NAS-02"
+        storage.height = 3
+        storage.start = 3
+        storage.ports = 4
+        storage.rear = true
+        for mount in [patch,sw,storage] { try! room.put(mount) }
+        var first = RackCable(RackJack(sw.id,port:5),RackJack(patch.id,port:1))
+        first.number = "CAB-001"
+        first.color = "Blue"
+        first.purpose = "LAN"
+        first.length = 2
+        try! room.put(first)
+        var second = RackCable(RackJack(patch.id,port:1,rear:true),RackJack(storage.id,port:2,rear:true))
+        second.number = "CAB-032"
+        second.length = 10
+        try! room.put(second)
+        second.length = 15
+        try! room.put(second)
+        let csv = Data("id,result\nCAB-001,QA\n".utf8)
+        try! room.attach(CableProof(cable:first.id,source:"QA-T01.csv",kind:.csv,bytes:csv))
+        precondition(room.trace(from:first.first).hops.count == 4)
+        precondition(model.racks.change { $0 = room })
+        precondition(model.labels.change { try $0.record(.issue,devices:[first.id]) })
+        let token = model.labels.value.code(for:first.id)!
+        let entry = LabelPDF.Entry(id:first.id,title:first.number,subtitle:first.specification,payload:token)
+        let pdf = try! LabelPDF.render([entry],sheet:LabelSheet(widthMM:62,heightMM:30,single:true)!,logo:nil)
+        let code = try! AssetQR.read(LabelPDF.png(pdf,page:0))
+        precondition(model.labels.value.resolve(code,allowed:Set(room.cables.map(\.id))) == first.id)
     }
 
     static func dualDemo(_ model: AppModel) async {
@@ -1834,6 +1881,22 @@ import SwiftUI
             },
             Scenario(id:"54d-compare",title:"前後比對",expect:"不複製通過結果") {
                 NotificationCenter.default.post(name:routineMode,object:"compare")
+            },
+            Scenario(id:"55a-rack",title:"機櫃與配線",expect:"正面、配線架與設備") {
+                mainWindow()?.setContentSize(NSSize(width:1260,height:825))
+                rackDemo(model)
+                selection.wrappedValue = .racks
+            },
+            Scenario(id:"55b-trace",title:"反向追線",expect:"背面與反向") {
+                NotificationCenter.default.post(name:rackMode,object:1)
+            },
+            Scenario(id:"55c-narrow",title:"機櫃與配線",expect:"窄視窗") {
+                mainWindow()?.setContentSize(NSSize(width:1000,height:600))
+                NotificationCenter.default.post(name:rackMode,object:0)
+            },
+            Scenario(id:"55d-changes",title:"異動比對",expect:"線材前後") {
+                mainWindow()?.setContentSize(NSSize(width:1250,height:800))
+                NotificationCenter.default.post(name:rackMode,object:2)
             },
             Scenario(id: "26a-sites", title: "案場工作區：多個符合",
                      expect: "工具列顯示台中一廠，兩組設定檔符合相同網段，未自動切換。") {

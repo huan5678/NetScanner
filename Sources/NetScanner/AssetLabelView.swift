@@ -148,13 +148,20 @@ struct AssetLabelView: View {
             Text("列印紀錄").font(.headline)
             List(book.value.events.reversed()) { event in
                 Text(event.action.title + " · " + event.time.formatted()).bold()
-                Text(event.devices.map { id in all.first { $0.id == id }?.name ?? String(id.uuidString.prefix(8)) }.joined(separator:" · "))
+                Text(event.devices.map { id in all.first { $0.id == id }?.name ?? model.racks.value.cables.first { $0.id == id }?.number ?? String(id.uuidString.prefix(8)) }.joined(separator:" · "))
             }
         }.frame(width:390,height:320).padding()
     }
 
     private func resolve(_ text: String) {
-        guard !model.retired, let id = book.value.resolve(text,in:assets) else {
+        guard !model.retired else { return }
+        if let cable = book.value.resolve(text,allowed:Set(model.racks.value.cables.map(\.id))) {
+            model.cableFocus = cable
+            search = ""
+            selection = .racks
+            return
+        }
+        guard let id = book.value.resolve(text,in:assets) else {
             error = String(localized:"找不到有效標籤，請確認案場與設備身分。")
             input = ""
             return

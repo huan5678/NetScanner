@@ -35,6 +35,12 @@ Only use NetScanner on networks you own or have permission to maintain. To chang
 
 ## Field workflows
 
+### Trace a physical cable
+
+Choose **Racks and cables** and add a rack. Mount existing assets or enter equipment and patch panels by U position. Set the port face and choose same-number or reversed panel mapping. Click a port to add a connection or inspect a path in either direction. F and R refer to front and rear. Open ends stay visible.
+
+Enter copper or fiber details and export a cable QR label. Look it up in **Asset labels**. Attach a site photo or import a tester PDF or CSV. The record retains the file name and path at the time of import. Imported evidence remains unverified. Review edits under **Changes**.
+
 ### Schedule repeat inspections
 
 Create a device list in **Inspections**. In **Scheduled inspections → Templates**, choose a version for PLCs, switches, NAS, Wi-Fi, CCTV or installation work. Save edits as a new version. A schedule keeps its chosen version, device names, addresses and time zone.
