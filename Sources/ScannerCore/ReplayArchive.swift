@@ -22,6 +22,7 @@ public struct ReplaySelection: Sendable {
     public var kinds = Set(ReplayKind.allCases).subtracting([.photo])
     public var targets: Set<UInt32>
     public var window: DateInterval
+    public var includeRegisters = false
     public var masked = true
     public var snapshotIDs: Set<UUID>
     public var versions: Set<Int>
@@ -80,6 +81,7 @@ public struct ReplayEntry: Codable, Equatable, Sendable {
     public var status: InspectionStatus?
     public var photo: Data?
     public var photoRole: PhotoRole?
+    public var registers: [UInt16]?
 
     public var text: String {
         if let status { return (value.map { ModbusTrend.display($0) + " " + (unit ?? "") + " · " } ?? "") + status.title }
@@ -128,7 +130,8 @@ public struct ReplayArchive: Codable, Sendable {
 
     public init(input: ReplayInput, selection: ReplaySelection, created: Date = Date()) throws {
         guard selection.window.duration > 0, selection.targets.isSubset(of: input.targets) else { throw Problem.invalid }
-        version = 1
+        let keepRaw = selection.includeRegisters && !selection.masked && selection.kinds.contains(.modbus)
+        version = keepRaw ? 2 : 1
         self.created = created
         masked = selection.masked
         window = selection.window
@@ -204,7 +207,8 @@ public struct ReplayArchive: Codable, Sendable {
                     let point = "U\(source.unit) \(source.table.rawValue) \(address)"
                     for read in trend.reads where selected(read.t) {
                         try add(.init(kind: .modbus, device: id, field: point, time: read.t, interval: source.interval,
-                                      value: read.value(index, label: label), unit: unit, communication: read.status))
+                                      value: read.value(index, label: label), unit: unit, communication: read.status,
+                                      registers: keepRaw ? trend.registers(index, from: read) : nil))
                     }
                 }
             }
@@ -281,10 +285,10 @@ public struct ReplayArchive: Codable, Sendable {
               Set(root.keys) == fields, let items = root["entries"] as? [[String: Any]],
               items.count <= maxRows else { throw Problem.invalid }
         let allowed: Set<String> = ["kind","device","field","time","end","interval","value","unit","band",
-                                    "communication","check","status","photo","photoRole"]
+                                    "communication","check","status","photo","photoRole","registers"]
         guard items.allSatisfy({ Set($0.keys).isSubset(of: allowed) }) else { throw Problem.invalid }
         let archive = try JSONDecoder().decode(Self.self, from: body)
-        guard archive.version == 1 else { throw Problem.unsupported }
+        guard [1,2].contains(archive.version) else { throw Problem.unsupported }
         guard !archive.entries.isEmpty, archive.entries.count <= maxRows, archive.window.duration > 0,
               !archive.masked || archive.addresses.isEmpty,
               archive.manifest == Dictionary(grouping: archive.entries, by: \.kind).mapValues(\.count) else { throw Problem.invalid }
@@ -295,6 +299,11 @@ public struct ReplayArchive: Codable, Sendable {
             guard item.time >= last, item.field.count <= 240, (item.unit?.count ?? 0) <= 40,
                   (0...maxRows).contains(item.device), item.interval.map({ $0 > 0 }) ?? true,
                   (item.photo != nil) == (item.kind == .photo) else { throw Problem.invalid }
+            if let registers = item.registers {
+                guard archive.version == 2, !archive.masked, item.kind == .modbus,
+                      item.communication == .connected || item.communication == .recovered,
+                      [1,2,4].contains(registers.count) else { throw Problem.invalid }
+            }
             last = item.time
             if let photo = item.photo {
                 size += photo.count

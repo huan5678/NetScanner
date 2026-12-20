@@ -154,6 +154,10 @@ private struct ExportArchive: View {
                             }.pickerStyle(.segmented)
                             Text(options.masked ? LocalizedStringKey("設備以序號表示，排除 IP、MAC、名稱及路由文字。") :
                                     "保留所選設備的位址、名稱與路由紀錄，請妥善保管。")
+                            if !options.masked && options.kinds.contains(.modbus) && !input.trends.isEmpty {
+                                Toggle("保留原始暫存器供離線模擬（v2）",isOn:$options.includeRegisters)
+                                Text("原始值可能含機敏資料，僅限完整工程版。").font(.caption).foregroundStyle(Theme.accent)
+                            }
                             Text("不含帳密、授權、管理網址、原始封包或自由備註。").foregroundStyle(.secondary)
                             Divider()
                             Text("量測時段").font(.headline)

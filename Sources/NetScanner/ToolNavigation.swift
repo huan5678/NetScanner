@@ -36,6 +36,9 @@ struct ToolSection: Identifiable {
             .init(.quality, String(localized: "連線品質"), "waveform.path.ecg"),
             .init(.diagnostics, String(localized: "網路診斷"), "stethoscope")
         ]),
+        ToolSection(id: "industrial", title: String(localized: "工控工具"), tools: [
+            .init(.simulator, String(localized: "解碼模擬器"), "function")
+        ]),
         ToolSection(id: "projects", title: String(localized: "工程管理"), tools: [
             .init(.inspections, String(localized: "巡檢專案"), "checklist"),
             .init(.report, String(localized: "工程驗收"), "doc.text.magnifyingglass"),
