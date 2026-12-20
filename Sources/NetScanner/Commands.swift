@@ -21,6 +21,7 @@ struct ScanCommands {
     let toggleInspector: () -> Void
     let exportCSV: () -> Void
     let connect: () -> Void
+    let overview: () -> Void
 
     var onHost: Bool { if case .host = page { true } else { false } }
     var toolsEnabled: Bool { onHost && !editingDevice }
@@ -49,6 +50,9 @@ struct AppCommands: Commands {
                     .keyboardShortcut("r")
                     .disabled(c?.online != true || c?.scanning == true)
             }
+            Button("設備總覽") { c?.overview() }
+                .keyboardShortcut("d", modifiers: [.option,.command])
+                .disabled(c == nil)
             Button("直接連線到主機…") { c?.connect() }
                 .keyboardShortcut("k")
                 .disabled(c == nil)

@@ -1568,6 +1568,51 @@ import SwiftUI
                 mainWindow()?.setContentSize(NSSize(width:1250,height:800))
                 NotificationCenter.default.post(name: dualPDF, object: nil)
             },
+            Scenario(id: "45a-overview", title: "設備總覽", expect: "觀測與上游") {
+                mainWindow()?.setContentSize(NSSize(width: 1260,height: 820))
+                UserDefaults.standard.set("", forKey: "workspace.pinned")
+                await topologyDemo(model)
+                _ = try! await model.refreshAssets()
+                let asset = model.assets.ledger.assets.first { $0.number == "QA-3" }!
+                let host = model.hosts[IPv4.parse("192.0.2.4")!]!
+                model.overviewID = asset.id
+                var details = DeviceDetails()
+                details.location = "Line A · R03"
+                details.assetID = "QA-3"
+                try! model.devices.save(details,for: host)
+                let t = Date()
+                let session = model.session(for: host.favoriteKey)
+                let metric = session.snmp.metrics
+                let oid = OID("1.3.6.1.4.1.32473.1.1.0")!
+                let key = model.site.key(host.favoriteKey)
+                metric.capture([WalkRow(id:1,oid:oid,value:.gauge32(35))],key:key+"|"+host.ip,time:t)
+                var temp = metric.catalog.definition(oid,name:String(localized:"溫度"))!
+                temp.unit = "°C"
+                model.metrics.change { $0.devices[host.favoriteKey] = [temp] }
+                var trend = ModbusTrend(addresses:[100],source:.init(siteID:model.site.id,hostKey:key,ip:host.ip,
+                                         port:502,unit:1,table:.holdingRegisters,interval:5))
+                for j in 0..<6 {
+                    let time = t.addingTimeInterval(Double(j-5)*5)
+                    quality.samples[host.ipValue,default:[]].append(PingSample(t:time,rtt:j == 2 ? nil : 1.2 + Double(j)/10,interval:5))
+                    _ = metric.record([temp],values:[oid:.gauge32(UInt32(35+j))],at:time,muted:true)
+                    let regs = [UInt16(41+j)]
+                    trend.record(time.addingTimeInterval(-40),regs:regs,rows: ModbusFormat.uint16.pointRows(regs,start:100,wordSwap:false,labels:[:]))
+                }
+                session.modbus.trend = trend
+                selection.wrappedValue = .overview
+            },
+            Scenario(id: "45b-empty", title: "未監測", expect: "未監測不判定失聯") {
+                model.overviewID = model.assets.ledger.assets.first { $0.number == "QA-2" }?.id
+            },
+            Scenario(id: "45c-narrow", title: "設備總覽", expect: "窄視窗") {
+                model.overviewID = model.assets.ledger.assets.first { $0.number == "QA-3" }?.id
+                mainWindow()?.setContentSize(NSSize(width:1000,height:600))
+            },
+            Scenario(id: "45d-pinned", title: "已釘選", expect: "釘選及收合") {
+                UserDefaults.standard.set("overview,inspections",forKey:"workspace.pinned")
+                UserDefaults.standard.set("local,projects",forKey:"workspace.collapsed")
+                mainWindow()?.setContentSize(NSSize(width:1220,height:760))
+            },
             Scenario(id: "26a-sites", title: "案場工作區：多個符合",
                      expect: "工具列顯示台中一廠，兩組設定檔符合相同網段，未自動切換。") {
                 model.policy.set(.normal)
