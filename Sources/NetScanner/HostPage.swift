@@ -125,10 +125,13 @@ struct WalkRow: Identifiable {
 }
 
 @Observable @MainActor final class SNMPStep {
-    var creds = SNMPCredentials()
+    var creds = SNMPCredentials() {
+        didSet { if creds != oldValue { metrics.reset() } }
+    }
     var rootText = "1.3.6.1.2.1"   // mib-2（規格的預設值）
     var remember = true
     var rows: [WalkRow] = []
+    let metrics = MetricSession()
     var state = StepState.idle
     private(set) var savedInKeychain = false
     @ObservationIgnored private var loadedAccount: String?
@@ -142,6 +145,7 @@ struct WalkRow: Identifiable {
 
     func invalidate() {
         loadedAccount = nil
+        metrics.reset()
         creds = SNMPCredentials()
         savedInKeychain = false
     }
@@ -187,7 +191,8 @@ struct WalkRow: Identifiable {
         }
     }
 
-    func run(ip: String, account: String?) async {
+    func run(ip: String, account: String?, device: String? = nil) async {
+        metrics.reset()
         guard let host = IPv4.parse(ip) else { state = .failed(String(localized: "主機必須是 IPv4 位址")); return }
         guard let root = OID(rootText) else { state = .failed(String(localized: "OID 格式不正確")); return }
         if creds.auth == nil { creds.priv = nil }
@@ -205,6 +210,7 @@ struct WalkRow: Identifiable {
             rows += buffer
             if Task.isCancelled { state = .failed(String(localized: "已停止")); return }
             state = .done(String(localized: "\(n) 筆 · \(elapsed(since: start))"))
+            if let device { metrics.capture(rows, key: device, time: Date()) }
             if remember, n > 0, let account, loadedAccount == account {
                 do {
                     // 在背景存：macOS 可能跳出鑰匙圈存取詢問，在主執行緒存會讓整個視窗卡到使用者回應
@@ -648,7 +654,7 @@ struct HostPageView: View {
                 if s.busy {
                     Button(s.modbus.isPolling ? LocalizedStringKey("停止輪詢") : s.trace.isTracing ? "停止追蹤" : s.traffic.isMonitoring ? "停止監看" : "停止", systemImage: "stop.fill", action: s.stop)
                         .fixedSize()
-                } else if !editing && !decoding && !(s.step == .modbus && s.modbus.templatesOpen) {
+                } else if !editing && !decoding && !(s.step == .modbus && s.modbus.templatesOpen) && !(s.step == .snmp && s.snmp.metrics.visible) {
                     Button { model.run(key: key) } label: {
                         Label(s.step == .modbus && s.modbus.polling ? LocalizedStringKey("開始輪詢") : s.step.runTitle, systemImage: "play.fill")
                     }
@@ -672,6 +678,11 @@ struct HostPageView: View {
                     } else {
                         ToolStatus(state: state(s), hint: hint(h, s))
                             .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    if s.step == .snmp && !editing {
+                        Button(s.snmp.metrics.visible ? LocalizedStringKey("返回結果") : "自訂監測") {
+                            s.snmp.metrics.visible.toggle()
+                        }.disabled(s.busy)
                     }
                     if !s.busy && !editing {
                         if s.step == .modbus, let sample = s.modbus.reportSample, !s.modbus.templatesOpen,
@@ -748,7 +759,10 @@ struct HostPageView: View {
             }
             .alternatingRowBackgrounds(.disabled)
             .stepFrame()
-        case .snmp: SNMPResults(step: s.snmp, search: search, ip: h.ip)
+        case .snmp:
+            if s.snmp.metrics.visible {
+                MetricView(model: model, host: h, key: key, session: s, monitor: s.snmp.metrics)
+            } else { SNMPResults(step: s.snmp, search: search, ip: h.ip) }
         case .modbus:
             if s.modbus.templatesOpen {
                 PointTemplateView(model: model, step: s.modbus, host: h).id(h.favoriteKey)
@@ -763,7 +777,7 @@ struct HostPageView: View {
     private func state(_ s: HostSession) -> StepState {
         switch s.step {
         case .ports: return s.portState
-        case .snmp: return s.snmp.state
+        case .snmp: return s.snmp.metrics.running ? .progress(String(localized: "自訂監測")) : s.snmp.state
         case .modbus:
             if s.modbus.paused { return .progress(String(localized: "已暫停")) }
             if s.modbus.isPolling, let t = s.modbus.trend {
@@ -1189,7 +1203,7 @@ struct StepInspector: View {
         Section {
             LabeledContent("版本", value: snmp.summary)
             LabeledContent(String("Port"), value: String(snmp.creds.port))
-            Button("編輯連線設定…") { editingSNMP = true }
+            Button("編輯連線設定…") { editingSNMP = true }.disabled(session.busy)
         } header: {
             Text("連線設定")
         } footer: {

@@ -112,6 +112,14 @@ Open **Network Diagnostics** and choose **Edit** or **New list**. Each site stor
 
 **Run checks** compares the default route with the selected target. A solid green line identifies a successful TCP connection whose local address matches exactly one interface. A dashed line shows a route estimate. Orange dots indicate insufficient evidence, including ambiguous VPN paths. TCP success confirms connection establishment only. Select a check for timing, criteria and suggestions, or export the current run as CSV. Diagnostics never change routes.
 
+### Monitor numeric SNMP values and PoE
+
+After an authorized SNMP Walk, open **Metrics** and select a numeric field from that device. Choose gauge, delta or rate per second, then set scale, offset, unit and an alert threshold. Confirm the read-only scope before starting. System alerts follow Connection Quality notification settings and maintenance windows. Each session retains up to 600 points.
+
+Scalars require a matching numeric type. IF-MIB rows require a unique ifName. Refresh the source when a row cannot be identified. Templates check the observed device model and fields, with manual confirmation if the model ID is unavailable. Credentials are excluded.
+
+**PoE** shows rated power, measured group consumption and port status from the latest Walk using [RFC 3621](https://www.rfc-editor.org/rfc/rfc3621.html). Map independently verified wattage fields for budgets or per-port use. Missing data stays blank. The view has no power controls.
+
 ### A meter or PLC reading differs from the display
 
 After reading Holding or Input Registers, click **Compare formats**. Select a starting address in the upper table to compare four byte orders below. In this sample, `CC41 0000` gives **25.5** as a Float32 in **BADC** order. Check the device manual and display to confirm the intended format.
