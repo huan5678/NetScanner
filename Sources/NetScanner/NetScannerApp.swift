@@ -95,6 +95,7 @@ enum SidebarItem: Hashable {
     case groups
     case assets
     case ipam
+    case topology
     case host(String)   // 主機的 favoriteKey
 }
 
@@ -107,6 +108,8 @@ enum SidebarItem: Hashable {
     let evidence: EvidenceArchive
     let inspections: InspectionBook
     let assets: AssetBook
+    let topology: TopologyBook
+    var portFocus: (host: String, slot: String)?
     let metrics: MetricLibrary
     let storageBase: URL
     var reportDraft: ReportDraft?
@@ -136,6 +139,7 @@ enum SidebarItem: Hashable {
         #endif
         storageBase = base
         metrics = MetricLibrary(siteID: site.id, base: base)
+        topology = TopologyBook(site: site, base: base)
         assets = AssetBook(site: site, base: base)
         inspections = InspectionBook(site: site, base: base)
         evidence = EvidenceArchive(base: base.appendingPathComponent("ReportEvidence"), siteID: site.id)
@@ -219,6 +223,7 @@ enum SidebarItem: Hashable {
     var arpUnavailable = false
     var hasScanned = false
     private var sessions: [String: HostSession] = [:]
+    func existingSession(_ key: String) -> HostSession? { sessions[key] }
 
     var sortedHosts: [ScanHost] { hosts.values.sorted { $0.ipValue < $1.ipValue } }
     var openPortCount: Int { hosts.values.reduce(0) { $0 + $1.ports.count } }
@@ -396,6 +401,7 @@ enum SidebarItem: Hashable {
         capture = ScanSnapshot(siteID: site.id, targets: ips, ports: ports,
                                observed: results.map { SnapshotHost($0, alias: devices[$0].alias) },
                                favoritesOnly: favoritesOnly, cancelled: cancelled, arpUnavailable: arpUnavailable)
+        if !topology.graph.wires.isEmpty { capture?.topology = topology.graph.wires }
         if let capture { assets.change { try $0.observe(capture) } }
         if cancelled { status = String(localized: "已停止") } else { newKeys = known.record(results) }
     }
@@ -524,6 +530,9 @@ struct ContentView: View {
                 Monitoring.shared.requested = false
             }
         }
+        .onChange(of: model.portFocus?.slot) {
+            if model.portFocus != nil { search = ""; selection = .topology }
+        }
         .onChange(of: model.policy.revision) { model.policyChanged() }
         .onChange(of: catalog.current.profile) { routes.profile = catalog.current.profile }
         .onChange(of: catalog.currentID) {
@@ -596,6 +605,7 @@ struct ContentView: View {
         case .groups: GroupView(model: model, quality: quality, search: search)
         case .assets: AssetView(model: model, search: search)
         case .ipam: IPAMView(model: model, search: search)
+        case .topology: TopologyView(model: model, search: search, selection: $selection)
         case .inspections: InspectionView(model: model, search: search, book: model.inspections)
         case .report: AcceptanceView(model: model, quality: quality)
         case .diagnostics: DiagnosticsView(model: model.diagnostics, site: model.site, search: search, archive: model.evidence)
@@ -643,7 +653,7 @@ struct ContentView: View {
             hostBusy: session?.busy ?? false,
             decoding: session?.modbus.preview != nil,
             editingDevice: host.map { model.deviceDraft?.matches($0) == true } ?? false,
-            hasHosts: !model.hosts.isEmpty && page != .snapshots && page != .report && page != .groups && page != .assets && page != .ipam && page != .inspections && page != .replay,
+            hasHosts: !model.hosts.isEmpty && page != .snapshots && page != .report && page != .groups && page != .assets && page != .ipam && page != .topology && page != .inspections && page != .replay,
             hasFavorites: !model.favorites.isEmpty,
             isFavorite: host.map { model.favoriteKey(for: $0) != nil } ?? false,
             scan: { selection = .all; model.startScan() },
@@ -731,6 +741,7 @@ struct ContentView: View {
         case .groups: String(localized: "智慧群組")
         case .assets: String(localized: "資產身分")
         case .ipam: String(localized: "位址規劃")
+        case .topology: String(localized: "網路拓樸")
         case .inspections: String(localized: "巡檢專案")
         case .report: String(localized: "工程驗收")
         case .diagnostics: String(localized: "網路診斷")
@@ -749,6 +760,7 @@ struct ContentView: View {
         case .groups: catalog.current.name
         case .assets: catalog.current.name
         case .ipam: catalog.current.name
+        case .topology: catalog.current.name
         case .snapshots, .diagnostics, .report, .inspections: catalog.current.name
         case .local, .routes: ""
         case .quality: quality.paused ? String(localized: "已暫停") : String(localized: "\(quality.targets.count) 台 · 每 \(Int(quality.interval)) 秒")
@@ -794,6 +806,7 @@ struct SidebarView: View {
                     Label("智慧群組", systemImage: "calendar.badge.clock").tag(SidebarItem.groups)
                     Label("資產身分", systemImage: "person.text.rectangle").tag(SidebarItem.assets)
                     Label("位址規劃", systemImage: "square.grid.3x3").tag(SidebarItem.ipam)
+                    Label("網路拓樸", systemImage: "point.3.connected.trianglepath.dotted").tag(SidebarItem.topology)
                     Label("工程驗收", systemImage: "doc.text.magnifyingglass")
                         .tag(SidebarItem.report)
                 }

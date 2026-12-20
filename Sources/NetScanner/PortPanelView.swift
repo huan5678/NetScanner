@@ -205,15 +205,17 @@ struct InterfaceEventsView: View {
         }.padding(.vertical, 4)
     }
 
-    private func message(_ event: InterfaceEvent) -> String {
-        switch event.kind {
-        case .down: String(localized: "連線中斷")
-        case .recovered: String(localized: "連線恢復")
-        case .disabled: String(localized: "管理停用")
-        case .failed: String(localized: "讀取失敗")
-        case .reset: String(localized: "計數器重設，重新建立基準")
-        case .errors: String(localized: "收發錯誤") + " +\(event.count)"
-        case .discards: String(localized: "丟棄封包") + " +\(event.count)"
-        }
+    private func message(_ event: InterfaceEvent) -> String { interfaceMessage(event) }
+}
+
+func interfaceMessage(_ event: InterfaceEvent) -> String {
+    switch event.kind {
+    case .down: String(localized: "連線中斷")
+    case .recovered: String(localized: "連線恢復")
+    case .disabled: String(localized: "管理停用")
+    case .failed: String(localized: "讀取失敗")
+    case .reset: String(localized: "計數器重設，重新建立基準")
+    case .errors: String(localized: "收發錯誤") + " +\(event.count)"
+    case .discards: String(localized: "丟棄封包") + " +\(event.count)"
     }
 }
