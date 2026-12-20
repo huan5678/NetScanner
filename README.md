@@ -64,6 +64,12 @@ Click the mode beside the site name in the toolbar. Each site remembers its own 
 
 Changing policy cancels pending writes. Requests already sent cannot be recalled. The local activity log retains the latest 100 entries per site with time, site ID, action and outcome only. Keep access controls enabled on the devices themselves.
 
+### Plan IPv4 addresses offline
+
+In **IP planning**, enter `192.0.2.0/24` or `192.0.2.0/255.255.255.0`. Ordinary subnets exclude network and broadcast addresses. A /31 keeps both endpoints and a /32 keeps one address. Each page shows up to 256 cells. Enter an IP in Search to jump to that page.
+
+Allocated use counts the union of planned addresses and reservations. Observed use comes from the latest comparable full snapshot. Both use the host address count as denominator. Review stale observations manually. A possible conflict requires different MACs observed at the same time. An unseen address still needs verification. Review the [reservations CSV](docs/address-plan.csv) before replacing the local plan. This does not change DHCP settings.
+
 ### Review device identity and planned addresses
 
 Open **Assets** to review IPs, MACs, interfaces, timestamps and evidence sources. A unique universally administered MAC can link address changes. Private MACs and ambiguous evidence stay unconfirmed. Link an interface, merge or split assets and undo manual associations. Source notes, favorites, measurements and Keychain keys stay in place.
