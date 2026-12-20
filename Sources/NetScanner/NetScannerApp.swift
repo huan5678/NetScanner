@@ -93,6 +93,7 @@ enum SidebarItem: Hashable {
     case all, favorites, snapshots, local, routes, quality, diagnostics, report, inspections
     case replay
     case groups
+    case assets
     case host(String)   // 主機的 favoriteKey
 }
 
@@ -104,6 +105,7 @@ enum SidebarItem: Hashable {
     let archive: SnapshotArchive
     let evidence: EvidenceArchive
     let inspections: InspectionBook
+    let assets: AssetBook
     let storageBase: URL
     var reportDraft: ReportDraft?
     var reportLogo: NSImage?
@@ -131,6 +133,7 @@ enum SidebarItem: Hashable {
         let base = URL.applicationSupportDirectory.appendingPathComponent(Bundle.main.bundleIdentifier ?? "NetScanner")
         #endif
         storageBase = base
+        assets = AssetBook(site: site, base: base)
         inspections = InspectionBook(site: site, base: base)
         evidence = EvidenceArchive(base: base.appendingPathComponent("ReportEvidence"), siteID: site.id)
         archive = SnapshotArchive(siteID: site.id, base: base.appendingPathComponent("Snapshots"))
@@ -390,6 +393,7 @@ enum SidebarItem: Hashable {
         capture = ScanSnapshot(siteID: site.id, targets: ips, ports: ports,
                                observed: results.map { SnapshotHost($0, alias: devices[$0].alias) },
                                favoritesOnly: favoritesOnly, cancelled: cancelled, arpUnavailable: arpUnavailable)
+        if let capture { assets.change { try $0.observe(capture) } }
         if cancelled { status = String(localized: "已停止") } else { newKeys = known.record(results) }
     }
 
@@ -584,6 +588,7 @@ struct ContentView: View {
         case .routes: RoutesView(model: routes, search: search, refreshToken: localRefresh)
         case .replay: ReplayView(model: model, search: search)
         case .groups: GroupView(model: model, quality: quality, search: search)
+        case .assets: AssetView(model: model, search: search)
         case .inspections: InspectionView(model: model, search: search, book: model.inspections)
         case .report: AcceptanceView(model: model, quality: quality)
         case .diagnostics: DiagnosticsView(model: model.diagnostics, site: model.site, search: search, archive: model.evidence)
@@ -631,7 +636,7 @@ struct ContentView: View {
             hostBusy: session?.busy ?? false,
             decoding: session?.modbus.preview != nil,
             editingDevice: host.map { model.deviceDraft?.matches($0) == true } ?? false,
-            hasHosts: !model.hosts.isEmpty && page != .snapshots && page != .report && page != .groups && page != .inspections && page != .replay,
+            hasHosts: !model.hosts.isEmpty && page != .snapshots && page != .report && page != .groups && page != .assets && page != .inspections && page != .replay,
             hasFavorites: !model.favorites.isEmpty,
             isFavorite: host.map { model.favoriteKey(for: $0) != nil } ?? false,
             scan: { selection = .all; model.startScan() },
@@ -717,6 +722,7 @@ struct ContentView: View {
         case .routes: String(localized: "本機路由")
         case .replay: String(localized: "離線重播")
         case .groups: String(localized: "智慧群組")
+        case .assets: String(localized: "資產身分")
         case .inspections: String(localized: "巡檢專案")
         case .report: String(localized: "工程驗收")
         case .diagnostics: String(localized: "網路診斷")
@@ -733,6 +739,7 @@ struct ContentView: View {
         case .favorites: String(localized: "\(model.favorites.count) 台 · 依 MAC 記住")
         case .replay: catalog.current.name
         case .groups: catalog.current.name
+        case .assets: catalog.current.name
         case .snapshots, .diagnostics, .report, .inspections: catalog.current.name
         case .local, .routes: ""
         case .quality: quality.paused ? String(localized: "已暫停") : String(localized: "\(quality.targets.count) 台 · 每 \(Int(quality.interval)) 秒")
@@ -776,6 +783,7 @@ struct SidebarView: View {
                     Label("巡檢專案", systemImage: "checklist").tag(SidebarItem.inspections)
                     Label("離線重播", systemImage: "archivebox").tag(SidebarItem.replay)
                     Label("智慧群組", systemImage: "calendar.badge.clock").tag(SidebarItem.groups)
+                    Label("資產身分", systemImage: "person.text.rectangle").tag(SidebarItem.assets)
                     Label("工程驗收", systemImage: "doc.text.magnifyingglass")
                         .tag(SidebarItem.report)
                 }

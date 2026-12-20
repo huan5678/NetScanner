@@ -9,6 +9,7 @@ import SwiftUI
     static let snapshotFolder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     static let showHistory = Notification.Name("QAShowSnapshotHistory")
     static var sidebarChanges = 0
+    static let assetCompare = Notification.Name("QAAssetCompare")
     static let maintenancePreview = Notification.Name("QAMaintenancePreview")
     static let previewReplay = Notification.Name("QAReplay")
     static let previewManifest = Notification.Name("QAManifest")
@@ -249,6 +250,34 @@ import SwiftUI
         try! p.record(.init(status: .pass, rule: rule, value: 18, time: start.addingTimeInterval(3700)), for: id)
         try! p.finalize()
         return p
+    }
+
+    static func assetDemo(_ model: AppModel) async {
+        let now = Date()
+        func assetHost(_ n: Int, _ mac: String, _ name: String) -> SnapshotHost {
+            var h = ScanHost(ipValue: IPv4.parse("192.0.2.\(n)")!)
+            h.mac = mac
+            h.name = name
+            return SnapshotHost(h)
+        }
+        for i in 0..<2 {
+            let hosts = [assetHost(i == 0 ? 41 : 21,"00:11:22:33:44:21","A · Line 1"),
+                         assetHost(2,"00:11:22:33:44:02","Core SW"),
+                         assetHost(22,i == 0 ? "02:AA:BB:CC:DD:04" : "02:AA:BB:CC:DD:05","HMI"),
+                         assetHost(31,"00:11:22:33:44:31","Meter")]
+            let snapshot = ScanSnapshot(siteID: model.site.id, name: "S\(i+1)", time: now.addingTimeInterval(Double(i-1)*3600),
+                                        targets: (1...254).map { IPv4.parse("192.0.2.\($0)")! }, ports: [], observed: hosts)
+            try! await model.archive.save(snapshot)
+            model.assets.change { try $0.observe(snapshot) }
+        }
+        model.assets.change { ledger in
+            ledger.expected = [
+                .init(number: "PLC-001", address: DeviceAddress("192.0.2.41")!, mac: "00:11:22:33:44:21"),
+                .init(number: "SW-02", address: DeviceAddress("192.0.2.2")!, mac: "00:11:22:33:44:02"),
+                .init(number: "HMI-04", address: DeviceAddress("192.0.2.22")!, mac: "02:AA:BB:CC:DD:04"),
+                .init(number: "PWR-08", address: DeviceAddress("192.0.2.33")!, mac: "00:11:22:33:44:33")
+            ]
+        }
     }
 
     // MARK: 情景
@@ -1305,6 +1334,18 @@ import SwiftUI
                 selection.wrappedValue = .quality
                 try? await Task.sleep(for: .milliseconds(280))
                 quality.previewMenu = true
+            },
+            Scenario(id: "40a-assets", title: "資產身分", expect: "保留兩次觀測") {
+                mainWindow()?.setContentSize(NSSize(width: 1220, height: 750))
+                await assetDemo(model)
+                selection.wrappedValue = .assets
+            },
+            Scenario(id: "40b-design", title: "配置差異", expect: "五種狀態") {
+                NotificationCenter.default.post(name: assetCompare, object: nil)
+            },
+            Scenario(id: "40c-identity-narrow", title: "位址紀錄", expect: "窄視窗") {
+                NotificationCenter.default.post(name: assetCompare, object: nil)
+                mainWindow()?.setContentSize(NSSize(width: 1000, height: 600))
             },
             Scenario(id: "26a-sites", title: "案場工作區：多個符合",
                      expect: "工具列顯示台中一廠，兩組設定檔符合相同網段，未自動切換。") {

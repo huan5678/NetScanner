@@ -64,6 +64,12 @@ Click the mode beside the site name in the toolbar. Each site remembers its own 
 
 Changing policy cancels pending writes. Requests already sent cannot be recalled. The local activity log retains the latest 100 entries per site with time, site ID, action and outcome only. Keep access controls enabled on the devices themselves.
 
+### Review device identity and planned addresses
+
+Open **Assets** to review IPs, MACs, interfaces, timestamps and evidence sources. A unique universally administered MAC can link address changes. Private MACs and ambiguous evidence stay unconfirmed. Link an interface, merge or split assets and undo manual associations. Source notes, favorites, measurements and Keychain keys stay in place.
+
+Import the [expected inventory CSV](docs/expected-assets.csv) using a site name or site ID in column one. Review differences with the latest snapshot before replacing the plan. Incomplete observations can leave an item inconclusive.
+
 ### Compare two site visits
 
 After a scan, click **Save snapshot** and give the result a name such as “Before installation”. Save the next result separately. Open **Scan snapshots** and choose two snapshots from the same site. Each row shows both observations side by side. Select a change count to filter, search by name, IP or MAC, then use **Export diff CSV** to export the visible rows. **View history** shows the first and last observations by MAC or IP across saved snapshots.
