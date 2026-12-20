@@ -35,6 +35,12 @@ Only use NetScanner on networks you own or have permission to maintain. To chang
 
 ## Field workflows
 
+### Reconstruct an incident
+
+Choose **Incident review** from an alert or capture a window of ±1, 5, 15 or 60 minutes. Select a point or move the shared cursor. Review missing sources, time uncertainty, affected targets and upstream links before adding an assessment. Confirmation requires a note. Events close together may be related without sharing a cause.
+
+Save a local case to freeze the evidence. The PDF and v3 `.nscan` replay replace identifiers with matching numbers and leave case names and free-form notes on this Mac. Open the file in Incident review to recover the cursor and assessment or in Offline replay to play it back. Use v0.41 or later for v3 files.
+
 ### Compare Wi-Fi quality with connection events
 
 **Wi-Fi quality** samples the Mac’s current connection every five seconds. Select an existing Ping target to align nearby samples and route changes. Gaps remain blank. The site keeps the latest 4,320 readings. Clear history to remove the site's local Wi-Fi log.

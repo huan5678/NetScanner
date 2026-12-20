@@ -13,6 +13,7 @@ import SwiftUI
     private let gray = NSColor(calibratedWhite: 0.34, alpha: 1)
     private let context: CGContext
     private let logo: NSImage?
+    private var heading = String(localized:"網路工程驗收報告")
     private var page = 0
     private var y: CGFloat = 0
     private let bottom: CGFloat = 776
@@ -35,6 +36,36 @@ import SwiftUI
         let data = buffer as Data
         guard let pdf = PDFDocument(data: data), pdf.pageCount == renderer.page else { throw CocoaError(.fileWriteUnknown) }
         return data
+    }
+
+    static func incident(_ investigation: IncidentCase) throws -> Data {
+        let file = investigation.masked
+        guard (1...5000).contains(file.points.count) else { throw ReplayArchive.Problem.tooLarge }
+        let data = NSMutableData()
+        var box = CGRect(x:0,y:0,width:595,height:842)
+        guard let consumer = CGDataConsumer(data:data), let ctx = CGContext(consumer:consumer,mediaBox:&box,nil) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        let doc = ReportPDF(ctx,logo:nil)
+        doc.heading = String(localized:"故障回溯")
+        doc.beginPage()
+        doc.paragraph(file.anchor.formatted(date:.abbreviated,time:.standard) + " ± \(file.minutes) min",size:17,bold:true)
+        doc.paragraph(file.finding.title + " · " + String(localized:"受影響目標") + " \(file.affected.count)",bold:true)
+        doc.paragraph(String(localized:"時間接近無法證明因果。個案名稱與註記僅留本機。"),color:doc.gray)
+        doc.paragraph("NTP · " + (file.clock?.detail ?? String(localized:"時間可信度不足")))
+        if !file.missing.isEmpty {
+            doc.paragraph(String(localized:"缺資料") + " · " + file.missing.map(\.title).joined(separator:", "),color:doc.gray)
+        }
+        doc.table([String(localized:"時間"),String(localized:"來源"),String(localized:"目標"),String(localized:"觀測事實")],
+            file.points.map { point in
+                let date = point.time.formatted(date:.numeric,time:.standard)
+                let end = point.end.map { " – " + $0.formatted(date:.omitted,time:.standard) } ?? ""
+                return [date + end, point.lane.title,point.subject,point.detail]
+            }, weights:[3.5,1.7,1.3,4.0])
+        doc.finishPage()
+        ctx.closePDF()
+        guard PDFDocument(data:data as Data)?.pageCount == doc.page else { throw CocoaError(.fileWriteUnknown) }
+        return data as Data
     }
 
     private func fill(_ rect: CGRect, _ color: NSColor) {
@@ -80,14 +111,14 @@ import SwiftUI
             logo.draw(in: CGRect(x: 40,y: 26,width: logo.size.width * scale,height: logo.size.height * scale),
                       from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
         } else { text("NetScanner", x: 40, y: 35, size: 13, bold: true) }
-        text(String(localized: "網路工程驗收報告"), x: 330, y: 37, size: 11, bold: true)
+        text(heading, x: 330, y: 37, size: 11, bold: true)
         fill(CGRect(x: 40, y: 64, width: width, height: 1.6), ink)
         y = 80
     }
 
     private func finishPage() {
         fill(CGRect(x: 40, y: 792, width: width, height: 1), pale)
-        text("NetScanner   /   " + String(localized: "工程驗收"), x: 40, y: 802, size: 9, color: gray)
+        text("NetScanner   /   " + heading, x: 40, y: 802, size: 9, color: gray)
         text(String(page), x: 520, y: 802, size: 9, color: gray)
         NSGraphicsContext.restoreGraphicsState()
         context.restoreGState()

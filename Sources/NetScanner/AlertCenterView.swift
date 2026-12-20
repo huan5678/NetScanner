@@ -4,6 +4,7 @@ import SwiftUI
 struct AlertCenterView: View {
     let center: AlertCenter
     let search: String
+    let investigate: (Date) -> Void
     @State private var filter = 0
     @State private var selected: UUID?
     @State private var note = ""
@@ -131,7 +132,11 @@ struct AlertCenterView: View {
                 Label(end.formatted(),systemImage:"bell.slash").foregroundStyle(Theme.accent)
             }
             Divider()
-            Text("事件歷程").font(.headline)
+            HStack {
+                Text("事件歷程").font(.headline)
+                Spacer()
+                Button("故障回溯") { investigate(item.started) }
+            }
             ForEach(item.history.reversed()) { step in
                 VStack(alignment:.leading,spacing:4) {
                     Text(step.date.formatted(date:.numeric,time:.standard)).font(.caption).foregroundStyle(.secondary)

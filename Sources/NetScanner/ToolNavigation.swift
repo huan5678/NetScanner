@@ -39,7 +39,8 @@ struct ToolSection: Identifiable {
             .init(.clockHealth, String(localized: "時間偏差"), "clock.badge.checkmark"),
             .init(.certificates, String(localized: "TLS 憑證"), "checkmark.seal"),
             .init(.services, String(localized: "服務健康"), "waveform.path"),
-            .init(.wifi, String(localized: "Wi-Fi 品質"), "wifi")
+            .init(.wifi, String(localized: "Wi-Fi 品質"), "wifi"),
+            .init(.incidents, String(localized: "故障回溯"), "timeline.selection")
         ]),
         ToolSection(id: "industrial", title: String(localized: "工控工具"), tools: [
             .init(.simulator, String(localized: "解碼模擬器"), "function")

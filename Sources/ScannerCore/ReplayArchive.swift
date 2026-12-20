@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 
 public enum ReplayKind: String, CaseIterable, Codable, Sendable {
-    case device, snapshot, quality, route, traffic, modbus, inspection, photo
+    case device, snapshot, quality, route, traffic, modbus, inspection, photo, incident
 
     public var title: String {
         switch self {
@@ -13,13 +13,14 @@ public enum ReplayKind: String, CaseIterable, Codable, Sendable {
         case .traffic: ReportSection.traffic.title
         case .modbus: "Modbus"
         case .inspection: String(localized: "驗收版本")
+        case .incident: String(localized:"故障回溯")
         case .photo: String(localized: "現場照片")
         }
     }
 }
 
 public struct ReplaySelection: Sendable {
-    public var kinds = Set(ReplayKind.allCases).subtracting([.photo])
+    public var kinds = Set(ReplayKind.allCases).subtracting([.photo,.incident])
     public var targets: Set<UInt32>
     public var window: DateInterval
     public var includeRegisters = false
@@ -82,8 +83,14 @@ public struct ReplayEntry: Codable, Equatable, Sendable {
     public var photo: Data?
     public var photoRole: PhotoRole?
     public var registers: [UInt16]?
+    public var mark: IncidentMark?
+    public var parent: Int?
+    public var errorMS: Double?
 
     public var text: String {
+        if let mark, let lane = IncidentLane(rawValue:field) {
+            return IncidentPoint(lane,mark,"",at:time,parent:parent.map { "#\($0)" },value:value,unit:unit ?? "",errorMS:errorMS).detail
+        }
         if let status { return (value.map { ModbusTrend.display($0) + " " + (unit ?? "") + " · " } ?? "") + status.title }
         if let communication, communication.failed || communication == .paused { return communication.title }
         if let value { return ModbusTrend.display(value) + " " + (unit ?? "") }
@@ -105,6 +112,8 @@ public struct ReplayEntry: Codable, Equatable, Sendable {
 
 /// A single bounded byte stream. No filesystem paths, extraction, executable types or connection configurations.
 public struct ReplayArchive: Codable, Sendable {
+    public let finding: IncidentFinding?
+    public let caseCursor: Date?
     public let version: Int
     public let masked: Bool
     public let created: Date
@@ -131,6 +140,8 @@ public struct ReplayArchive: Codable, Sendable {
     public init(input: ReplayInput, selection: ReplaySelection, created: Date = Date()) throws {
         guard selection.window.duration > 0, selection.targets.isSubset(of: input.targets) else { throw Problem.invalid }
         let keepRaw = selection.includeRegisters && !selection.masked && selection.kinds.contains(.modbus)
+        finding = nil
+        caseCursor = nil
         version = keepRaw ? 2 : 1
         self.created = created
         masked = selection.masked
@@ -282,13 +293,19 @@ public struct ReplayArchive: Codable, Sendable {
         // Reject path-bearing or extended manifests even if somebody recomputed the checksum.
         let fields: Set<String> = ["version","masked","created","window","manifest","entries","addresses"]
         guard let root = try JSONSerialization.jsonObject(with: body) as? [String: Any],
-              Set(root.keys) == fields, let items = root["entries"] as? [[String: Any]],
+              Set(root.keys) == fields || Set(root.keys) == fields.union(["finding","caseCursor"]), let items = root["entries"] as? [[String: Any]],
               items.count <= maxRows else { throw Problem.invalid }
         let allowed: Set<String> = ["kind","device","field","time","end","interval","value","unit","band",
                                     "communication","check","status","photo","photoRole","registers"]
-        guard items.allSatisfy({ Set($0.keys).isSubset(of: allowed) }) else { throw Problem.invalid }
+        let incidentFields: Set<String> = ["kind","device","field","time","end","value","unit","mark","parent","errorMS"]
+        let isIncident = root["finding"] != nil
+        guard items.allSatisfy({ Set($0.keys).isSubset(of: isIncident ? incidentFields : allowed) }) else { throw Problem.invalid }
         let archive = try JSONDecoder().decode(Self.self, from: body)
-        guard [1,2].contains(archive.version) else { throw Problem.unsupported }
+        guard [1,2,3].contains(archive.version) else { throw Problem.unsupported }
+        guard isIncident == (archive.version == 3),
+              isIncident ? archive.incident != nil : !archive.entries.contains(where:{ $0.kind == .incident }) else {
+            throw Problem.invalid
+        }
         guard !archive.entries.isEmpty, archive.entries.count <= maxRows, archive.window.duration > 0,
               !archive.masked || archive.addresses.isEmpty,
               archive.manifest == Dictionary(grouping: archive.entries, by: \.kind).mapValues(\.count) else { throw Problem.invalid }
