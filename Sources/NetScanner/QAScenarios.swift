@@ -1379,6 +1379,54 @@ import SwiftUI
                 NotificationCenter.default.post(name: ipamTable, object: nil)
                 mainWindow()?.setContentSize(NSSize(width: 1000, height: 600))
             },
+            Scenario(id: "42a-metrics", title: "自訂監測", expect: "數值、門檻、趨勢") {
+                deviceDemo(model, selection: selection, size: NSSize(width: 1270,height: 810), editing: false)
+                showInspector.wrappedValue = false
+                let host = model.hosts[IPv4.parse("192.168.1.2")!]!
+                let s = model.session(for: host.favoriteKey)
+                s.step = .snmp
+                let metric = s.snmp.metrics
+                let base = OID("1.3.6.1.4.1.32473.1")!
+                var rows = (1...4).map { i in
+                    WalkRow(id: i, oid: base.appending(UInt32(i),0), value: .gauge32(i == 4 ? 110 : 20))
+                }
+                let main = OID("1.3.6.1.2.1.105.1.3.1.1")!
+                rows.append(.init(id: 5,oid: main.appending(2,1),value: .gauge32(125)))
+                rows.append(.init(id: 6,oid: main.appending(4,1),value: .gauge32(67)))
+                let port = OID("1.3.6.1.2.1.105.1.1.1.6")!
+                for i in 1...8 { rows.append(.init(id: i+6,oid: port.appending(1,UInt32(i)),value: .integer(i == 3 ? 4 : 3))) }
+                metric.capture(rows,key: model.site.key(host.favoriteKey) + "|" + host.ip,time: Date())
+                let names = [String(localized: "溫度"),"CPU","Uptime",String(localized: "供電預算")]
+                let units = ["°C","%","h","W"]
+                var definitions: [DeviceMetric] = []
+                for i in 0..<4 {
+                    var d = metric.catalog.definition(rows[i].oid, name: names[i])!
+                    d.unit = units[i]
+                    if i == 0 { d.scale = 0.1; d.limit = 45 }
+                    if i == 1 { d.limit = 80 }
+                    if i == 3 { d.power = .budget }
+                    definitions.append(d)
+                }
+                model.metrics.change { $0.devices[host.favoriteKey] = definitions }
+                for i in 0..<56 {
+                    let samples = [365 + 18*sin(Double(i)*0.37), 42 + 27*sin(Double(i)*0.7), 156, 110]
+                    var values: [OID:SNMPValue] = [:]
+                    for j in 0..<4 where j != 1 || i != 27 { values[rows[j].oid] = .gauge32(UInt32(samples[j])) }
+                    _ = metric.record(definitions,values:values,at:Date().addingTimeInterval(Double(i-55)*5),muted:false)
+                }
+                metric.visible = true
+                selection.wrappedValue = .host(host.favoriteKey)
+            },
+            Scenario(id: "42b-poe", title: "PoE", expect: "額定、預算與實測分欄。") {
+                let h = model.hosts[IPv4.parse("192.168.1.2")!]!
+                model.session(for: h.favoriteKey).snmp.metrics.power = true
+            },
+            Scenario(id: "42c-metrics-narrow", title: "自訂監測", expect: "窄視窗") {
+                let h = model.hosts[IPv4.parse("192.168.1.2")!]!
+                model.session(for: h.favoriteKey).snmp.metrics.power = false
+                showInspector.wrappedValue = true
+                mainWindow()?.setContentSize(NSSize(width:1000,height:600))
+            },
             Scenario(id: "26a-sites", title: "案場工作區：多個符合",
                      expect: "工具列顯示台中一廠，兩組設定檔符合相同網段，未自動切換。") {
                 model.policy.set(.normal)

@@ -107,6 +107,7 @@ enum SidebarItem: Hashable {
     let evidence: EvidenceArchive
     let inspections: InspectionBook
     let assets: AssetBook
+    let metrics: MetricLibrary
     let storageBase: URL
     var reportDraft: ReportDraft?
     var reportLogo: NSImage?
@@ -134,6 +135,7 @@ enum SidebarItem: Hashable {
         let base = URL.applicationSupportDirectory.appendingPathComponent(Bundle.main.bundleIdentifier ?? "NetScanner")
         #endif
         storageBase = base
+        metrics = MetricLibrary(siteID: site.id, base: base)
         assets = AssetBook(site: site, base: base)
         inspections = InspectionBook(site: site, base: base)
         evidence = EvidenceArchive(base: base.appendingPathComponent("ReportEvidence"), siteID: site.id)
@@ -429,6 +431,7 @@ enum SidebarItem: Hashable {
     func run(key: String) {
         let s = session(for: key)
         guard policy.online, !retired, let ip = host(for: key)?.ip else { return }
+        if s.step == .snmp && s.snmp.metrics.visible { return }
         if s.step == .modbus && (s.modbus.preview != nil || s.modbus.templatesOpen) { return }
         if s.step == .snmp || s.step == .traffic, !s.snmp.canUse(account: account(for: key)) {
             s.snmp.invalidate()
@@ -439,7 +442,9 @@ enum SidebarItem: Hashable {
             guard policy.online, !retired, !Task.isCancelled else { return }
             switch s.step {
             case .ports: await rescan(key: key, session: s)
-            case .snmp: await s.snmp.run(ip: ip, account: account(for: key))
+            case .snmp:
+                guard let h = host(for: key), h.ip == ip else { return }
+                await s.snmp.run(ip: ip, account: account(for: key), device: site.key(h.favoriteKey) + "|" + ip)
             case .modbus:
                 if let h = host(for: key) { s.modbus.labelHost = site.key(h.favoriteKey) }
                 s.modbus.polling ? await s.modbus.poll(ip: ip) : await s.modbus.read(ip: ip)
