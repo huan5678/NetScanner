@@ -9,6 +9,7 @@ import SwiftUI
     static let snapshotFolder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     static let showHistory = Notification.Name("QAShowSnapshotHistory")
     static var sidebarChanges = 0
+    static let showTopologyChanges = Notification.Name("TopologyChanges")
     static let ipamTable = Notification.Name("QAIPAMTable")
     static let ipamFocus = Notification.Name("QAIPAMFocus")
     static let assetCompare = Notification.Name("QAAssetCompare")
@@ -280,6 +281,57 @@ import SwiftUI
                 .init(number: "PWR-08", address: DeviceAddress("192.0.2.33")!, mac: "00:11:22:33:44:33")
             ]
         }
+    }
+
+    static func topologyDemo(_ model: AppModel, extra: Int = 0) async {
+        let now = Date()
+        var records = [AssetEvidence]()
+        let names = ["Core SW","Edge SW","Warehouse AP","PLC-A","HMI","Meter","Backup"]
+        for i in 0..<(extra == 0 ? names.count : extra) {
+            let n = (extra == 0 ? 0 : names.count) + i
+            let ip = IPv4.parse("192.0.2.\(n+1)")!
+            var host = ScanHost(ipValue: ip)
+            host.mac = String(format:"00:10:22:33:44:%02X",n+1)
+            host.name = n < names.count ? names[n] : "Station-\(n)"
+            model.hosts[ip] = host
+            records.append(AssetEvidence(source: .inventory, sourceID: "fixture-\(n)", address: DeviceAddress(host.ip)!,
+                                         mac: host.mac, observed: now, name: host.name!, assetNumber: "QA-\(n)"))
+        }
+        model.assets.change { ledger in try ledger.ingest(records, siteID: model.site.id) }
+        let links = model.assets.ledger.links
+        let index = Dictionary(uniqueKeysWithValues: links.filter { $0.evidence.sourceID.hasPrefix("fixture-") }.map { ($0.evidence.assetNumber,$0.owner) })
+        func wire(_ from: Int, _ to: Int, _ port: Int, _ kind: WireConfidence, old: Bool = false) -> Wire {
+            Wire(port: SwitchPort(device:index["QA-\(from)"]!,slot:"Gi1/0/\(port)")!, target:index["QA-\(to)"]!,
+                 source:"A-03 · \(port)",time:now.addingTimeInterval(old ? -3200000 : -3600),claim:kind)
+        }
+        let all = Set(index.values)
+        if extra > 0 {
+            let more = (7..<(7+extra)).map { wire(1,$0,$0+1,.manual) }
+            model.topology.change { try $0.apply(more,assets:all) }
+            return
+        }
+        let first = [wire(0,1,2,.verified),wire(0,2,4,.manual),wire(1,3,7,.verified),
+                     wire(1,4,7,.indirect),wire(0,5,8,.verified,old:true),wire(1,6,9,.inferred)]
+        model.topology.change { try $0.apply(first,assets:all) }
+        let hosts = model.sortedHosts
+        var snap = ScanSnapshot(siteID:model.site.id,name:"S1",time:now.addingTimeInterval(-300),targets:hosts.map(\.id),
+                                ports:[],observed:hosts.map { SnapshotHost($0) })
+        snap.topology = first
+        try! await model.archive.save(snap)
+        model.topology.change { try $0.apply([wire(0,6,10,.manual)], assets:all, correcting:true) }
+        var after = ScanSnapshot(siteID:model.site.id,name:"S2",time:now,targets:hosts.map(\.id),ports:[],observed:hosts.map { SnapshotHost($0) })
+        after.topology = model.topology.graph.wires
+        try! await model.archive.save(after)
+        let session = model.session(for: hosts[0].favoriteKey)
+        let interfaces = (1...12).map { NetInterface(index:UInt32($0),name:"Gi1/0/\($0)",up:true,speedMbps:1000) }
+        var readings = [Traffic.Reading]()
+        for i in 0...10 {
+            let count = UInt64(i * 8000000)
+            readings.append(.init(t:now.addingTimeInterval(Double(i-10)*5),counters:[2:.init(count,count/2)],wide:true,
+                                  uptime:UInt32(200+i*500),health:[2:.init(admin:1,oper:1)]))
+        }
+        session.traffic.loadDemo(interfaces,readings:readings)
+        precondition(first[0].port.panelPort(session.traffic.ports,layout:session.traffic.layout)?.index == 2)
     }
 
     // MARK: 情景
@@ -1426,6 +1478,22 @@ import SwiftUI
                 model.session(for: h.favoriteKey).snmp.metrics.power = false
                 showInspector.wrappedValue = true
                 mainWindow()?.setContentSize(NSSize(width:1000,height:600))
+            },
+            Scenario(id: "43a-map", title: "網路拓樸", expect: "共用、間接及過期") {
+                mainWindow()?.setContentSize(NSSize(width: 1350, height: 800))
+                await topologyDemo(model)
+                selection.wrappedValue = .topology
+            },
+            Scenario(id: "43b-changes", title: "施工前後", expect: "Backup") {
+                NotificationCenter.default.post(name: showTopologyChanges, object: nil)
+            },
+            Scenario(id: "43c-map-narrow", title: "網路拓樸", expect: "窄視窗") {
+                NotificationCenter.default.post(name: showTopologyChanges, object: nil)
+                mainWindow()?.setContentSize(NSSize(width: 1000, height: 600))
+            },
+            Scenario(id: "43d-large", title: "網路拓樸", expect: "127") {
+                mainWindow()?.setContentSize(NSSize(width: 1310, height: 810))
+                await topologyDemo(model,extra:120)
             },
             Scenario(id: "26a-sites", title: "案場工作區：多個符合",
                      expect: "工具列顯示台中一廠，兩組設定檔符合相同網段，未自動切換。") {

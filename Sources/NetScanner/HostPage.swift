@@ -679,6 +679,12 @@ struct HostPageView: View {
                         ToolStatus(state: state(s), hint: hint(h, s))
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
+                    if s.step == .traffic, s.traffic.draft == nil, let selected = s.traffic.selected,
+                       let port = s.traffic.ports.first(where: { $0.index == selected }) {
+                        Button("網路拓樸") {
+                            model.portFocus = (h.favoriteKey, s.traffic.layout.slot(for: port.id))
+                        }
+                    }
                     if s.step == .snmp && !editing {
                         Button(s.snmp.metrics.visible ? LocalizedStringKey("返回結果") : "自訂監測") {
                             s.snmp.metrics.visible.toggle()

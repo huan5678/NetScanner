@@ -1,0 +1,2 @@
+site,switch,port,device,source,time,kind
+default,SW-02,GI1/0/1,PLC-001,Rack A-03,2026-12-20T01:00:00Z,manual

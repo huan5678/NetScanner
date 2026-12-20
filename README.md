@@ -112,6 +112,12 @@ Open **Network Diagnostics** and choose **Edit** or **New list**. Each site stor
 
 **Run checks** compares the default route with the selected target. A solid green line identifies a successful TCP connection whose local address matches exactly one interface. A dashed line shows a route estimate. Orange dots indicate insufficient evidence, including ambiguous VPN paths. TCP success confirms connection establishment only. Select a check for timing, criteria and suggestions, or export the current run as CSV. Diagnostics never change routes.
 
+### Trace a switch port
+
+Use **Topology** to link known assets or import a [wiring list](docs/wiring.csv). Columns are site, upstream asset, full port ID, target asset, source, ISO 8601 time and evidence type (`manual`, `verified`, `inferred` or `indirect`). Use asset UUIDs or unique asset numbers. Mark a link verified only when supported by wiring records. Up to 20 changes can be undone.
+
+Select a node or port to inspect its source. Shared ports, indirect links, contradictions and evidence older than 30 days are flagged. Navigate between the map and an existing Traffic panel without starting a new session. New snapshots retain available wiring evidence. Comparison requires two complete snapshots containing that evidence.
+
 ### Monitor numeric SNMP values and PoE
 
 After an authorized SNMP Walk, open **Metrics** and select a numeric field from that device. Choose gauge, delta or rate per second, then set scale, offset, unit and an alert threshold. Confirm the read-only scope before starting. System alerts follow Connection Quality notification settings and maintenance windows. Each session retains up to 600 points.
