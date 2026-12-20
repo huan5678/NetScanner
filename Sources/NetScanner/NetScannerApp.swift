@@ -95,6 +95,7 @@ enum SidebarItem: Hashable {
     case groups
     case assets
     case overview
+    case simulator
     case labels
     case ipam
     case topology
@@ -111,6 +112,7 @@ enum SidebarItem: Hashable {
     let evidence: EvidenceArchive
     let inspections: InspectionBook
     let labels: SiteRecord<LabelRegister>
+    let simulations: SiteRecord<[DecodeCase]>
     var overviewID: UUID?
     let assets: AssetBook
     let addressHistory: AddressHistory
@@ -144,6 +146,7 @@ enum SidebarItem: Hashable {
         let base = URL.applicationSupportDirectory.appendingPathComponent(Bundle.main.bundleIdentifier ?? "NetScanner")
         #endif
         storageBase = base
+        simulations = SiteRecord(base: base, siteID: site.id, name: "simulation", initial: [])
         labels = SiteRecord(base: base, siteID: site.id, name: "assetLabels", initial: LabelRegister())
         metrics = MetricLibrary(siteID: site.id, base: base)
         topology = TopologyBook(site: site, base: base)
@@ -616,6 +619,7 @@ struct ContentView: View {
         case .replay: ReplayView(model: model, search: search)
         case .groups: GroupView(model: model, quality: quality, search: search)
         case .labels: AssetLabelView(model: model, search: $search, selection: $selection)
+        case .simulator: SimulationView(model: model, search: search)
         case .overview: DeviceOverviewView(model: model, quality: quality, search: search, selection: $selection)
         case .assets: AssetView(model: model, search: search) { id in
             model.overviewID = id

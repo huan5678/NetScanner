@@ -422,7 +422,7 @@ struct WalkRow: Identifiable {
             let definitions = labels
             let initial = fmt.pointRows([UInt16](repeating: 0, count: count), start: start, wordSwap: swap, labels: definitions)
             guard !initial.isEmpty else { throw ModbusError.invalid(String(localized: "位址範圍或數量無效。")) }
-            trend = ModbusTrend(addresses: initial.map(\.address), source: source(ip: ip))
+            trend = ModbusTrend(addresses: initial.map(\.address), source: source(ip: ip), registerStart: start)
             resetCharts()
             showingEvents = false
             paused = false

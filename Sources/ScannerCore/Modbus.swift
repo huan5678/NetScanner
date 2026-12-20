@@ -352,12 +352,32 @@ public struct ModbusTrend: Sendable {
     public static let keep = 10_000
 
     public let addresses: [Int]
+    // The first decoded point may skip part of a multi-register point at the left edge.
+    private var rawSlices: [Range<Int>?] = []
+    private var registerStart: Int?
+
+    private mutating func mapRaw(_ rows: [ModbusFormat.Row]) {
+        guard let start = registerStart, (0...65535).contains(start) else { return }
+        rawSlices = rows.map { row in
+            let width = row.raw.split(separator: " ").count
+            guard row.address >= start, row.address <= 65535, [1,2,4].contains(width) else { return nil }
+            let offset = row.address - start
+            return offset..<(offset+width)
+        }
+    }
+
+    public func registers(_ index: Int, from read: Read) -> [UInt16]? {
+        guard source?.table.isBits == false, rawSlices.indices.contains(index), let range = rawSlices[index],
+              let regs = read.regs, range.upperBound <= regs.count else { return nil }
+        return Array(regs[range])
+    }
     public private(set) var reads: [Read] = []
     public private(set) var total = 0
     public private(set) var failures = 0
 
     public let source: Source?
-    public init(addresses: [Int], source: Source? = nil) {
+    public init(addresses: [Int], source: Source? = nil, registerStart: Int? = nil) {
+        self.registerStart = registerStart
         self.addresses = addresses
         self.source = source
     }
@@ -367,7 +387,8 @@ public struct ModbusTrend: Sendable {
         func decode(_ regs: [UInt16]) -> [ModbusFormat.Row] {
             format.pointRows(regs, start: start, wordSwap: wordSwap, labels: labels)
         }
-        var result = Self(addresses: decode(first).map(\.address), source: source)
+        var result = Self(addresses: decode(first).map(\.address), source: source, registerStart: start)
+        result.mapRaw(decode(first))
         result.reads = reads.map { read in
             Read(t: read.t, status: read.status, regs: read.regs, values: read.regs.map { decode($0).map { Self.number($0) ?? .nan } })
         }
@@ -383,6 +404,7 @@ public struct ModbusTrend: Sendable {
     }
 
     public mutating func record(_ t: Date, regs: [UInt16]?, rows: [ModbusFormat.Row]?, error: ModbusError = .malformed) {
+        if rawSlices.isEmpty, let rows, regs != nil { mapRaw(rows) }
         total += 1
         let status: PollStatus
         if regs == nil {

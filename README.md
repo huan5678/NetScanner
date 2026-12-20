@@ -35,6 +35,12 @@ Only use NetScanner on networks you own or have permission to maintain. To chang
 
 ## Field workflows
 
+### Test a register layout offline
+
+Open **Industrial tools → Decode simulator**. Select HEX, DEC or BIN and enter one sample per line. For example, `41C8 0000,25` is a Float32 test in ABCD order. Separate words with spaces. The optional value after the comma is the expected scaled reading. Use `-,` for a gap. CSV files start with `registers,expected`. Compare up to 1,000 samples with an absolute tolerance. Save a case or export a simulation CSV.
+
+For a real polling session, opt in to raw registers in a full engineering replay archive (v2). Open it in the simulator, choose the point and verify the encoding and scale. Old and masked files contain no raw words. The simulator never connects to equipment and cannot submit acceptance evidence.
+
 ### Label assets and find them again
 
 Open **Asset labels**, select up to 120 confirmed devices and choose **Issue labels**. Check the printed name and number, sheet dimensions in millimetres and optional logo. Print at actual size, export the full PDF or save one page as PNG. Select **Single label** for an individual image.

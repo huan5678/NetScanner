@@ -9,6 +9,7 @@ import SwiftUI
     static let snapshotFolder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     static let showHistory = Notification.Name("QAShowSnapshotHistory")
     static var sidebarChanges = 0
+    static let changeSimulation = Notification.Name("ChangeSimulation")
     static let showLabels = Notification.Name("ShowLabels")
     static let dualHistory = Notification.Name("QADualHistory")
     static let dualPDF = Notification.Name("QADualPDF")
@@ -1645,6 +1646,18 @@ import SwiftUI
                 NotificationCenter.default.post(name:showLabels,object:nil)
                 NotificationCenter.default.post(name:showLabels,object:"invalid")
                 precondition(selection.wrappedValue == .labels)
+            },
+            Scenario(id:"47a-simulation",title:"解碼模擬器",expect:"中斷獨立顯示") {
+                mainWindow()?.setContentSize(NSSize(width:1280,height:800))
+                model.policy.set(.offline)
+                selection.wrappedValue = .simulator
+            },
+            Scenario(id:"47b-gap",title:"通訊中斷",expect:"合成資料") {
+                NotificationCenter.default.post(name:changeSimulation,object:true)
+            },
+            Scenario(id:"47c-narrow",title:"解碼模擬器",expect:"窄視窗") {
+                mainWindow()?.setContentSize(NSSize(width:1000,height:600))
+                NotificationCenter.default.post(name:changeSimulation,object:true)
             },
             Scenario(id: "26a-sites", title: "案場工作區：多個符合",
                      expect: "工具列顯示台中一廠，兩組設定檔符合相同網段，未自動切換。") {
