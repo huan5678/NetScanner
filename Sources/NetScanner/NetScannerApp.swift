@@ -92,6 +92,7 @@ enum InputField { case range, ports }
 enum SidebarItem: Hashable {
     case all, favorites, snapshots, local, routes, quality, diagnostics, report, inspections
     case replay
+    case groups
     case host(String)   // 主機的 favoriteKey
 }
 
@@ -582,6 +583,7 @@ struct ContentView: View {
         case .local: LocalConnectionsView(model: local, search: search, refreshToken: localRefresh)
         case .routes: RoutesView(model: routes, search: search, refreshToken: localRefresh)
         case .replay: ReplayView(model: model, search: search)
+        case .groups: GroupView(model: model, quality: quality, search: search)
         case .inspections: InspectionView(model: model, search: search, book: model.inspections)
         case .report: AcceptanceView(model: model, quality: quality)
         case .diagnostics: DiagnosticsView(model: model.diagnostics, site: model.site, search: search, archive: model.evidence)
@@ -629,7 +631,7 @@ struct ContentView: View {
             hostBusy: session?.busy ?? false,
             decoding: session?.modbus.preview != nil,
             editingDevice: host.map { model.deviceDraft?.matches($0) == true } ?? false,
-            hasHosts: !model.hosts.isEmpty && page != .snapshots && page != .report && page != .inspections && page != .replay,
+            hasHosts: !model.hosts.isEmpty && page != .snapshots && page != .report && page != .groups && page != .inspections && page != .replay,
             hasFavorites: !model.favorites.isEmpty,
             isFavorite: host.map { model.favoriteKey(for: $0) != nil } ?? false,
             scan: { selection = .all; model.startScan() },
@@ -714,6 +716,7 @@ struct ContentView: View {
         case .local: String(localized: "本機連線")
         case .routes: String(localized: "本機路由")
         case .replay: String(localized: "離線重播")
+        case .groups: String(localized: "智慧群組")
         case .inspections: String(localized: "巡檢專案")
         case .report: String(localized: "工程驗收")
         case .diagnostics: String(localized: "網路診斷")
@@ -729,6 +732,7 @@ struct ContentView: View {
                 : String(localized: "\(model.hosts.count) 台 · \(model.openPortCount) 個開放 port")
         case .favorites: String(localized: "\(model.favorites.count) 台 · 依 MAC 記住")
         case .replay: catalog.current.name
+        case .groups: catalog.current.name
         case .snapshots, .diagnostics, .report, .inspections: catalog.current.name
         case .local, .routes: ""
         case .quality: quality.paused ? String(localized: "已暫停") : String(localized: "\(quality.targets.count) 台 · 每 \(Int(quality.interval)) 秒")
@@ -771,6 +775,7 @@ struct SidebarView: View {
                         .tag(SidebarItem.diagnostics)
                     Label("巡檢專案", systemImage: "checklist").tag(SidebarItem.inspections)
                     Label("離線重播", systemImage: "archivebox").tag(SidebarItem.replay)
+                    Label("智慧群組", systemImage: "calendar.badge.clock").tag(SidebarItem.groups)
                     Label("工程驗收", systemImage: "doc.text.magnifyingglass")
                         .tag(SidebarItem.report)
                 }

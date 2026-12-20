@@ -6,6 +6,8 @@ import Observation
 public struct DeviceDetails: Codable, Equatable, Sendable {
     public var alias = ""
     public var location = ""
+    public var category: String?
+    public var important: Bool?
     public var assetID = ""
     public var tags: [String] = []
     public var notes = ""
@@ -49,7 +51,7 @@ public struct DeviceDetails: Codable, Equatable, Sendable {
 
     public func matches(_ query: String, host: ScanHost, includeServices: Bool = false) -> Bool {
         guard !query.isEmpty else { return true }
-        var fields = [host.name ?? "", host.ip, host.vendor ?? "", host.mac ?? "", alias, location, assetID] + tags
+        var fields = [host.name ?? "", host.ip, host.vendor ?? "", host.mac ?? "", alias, location, assetID, category ?? ""] + tags
         if includeServices {
             fields += host.ports.map { "\($0.port) \($0.service) \($0.banner ?? "")" }
         }
@@ -61,6 +63,9 @@ public struct DeviceDetails: Codable, Equatable, Sendable {
         for field in [\Self.alias, \.location, \.assetID, \.notes, \.managementURL] {
             copy[keyPath: field] = self[keyPath: field].trimmingCharacters(in: .whitespacesAndNewlines)
         }
+        let kind = category?.trimmingCharacters(in: .whitespacesAndNewlines)
+        copy.category = kind?.isEmpty == false ? kind : nil
+        copy.important = important == true ? true : nil
         copy.tags = []
         for tag in tags { copy.addTags(tag) }
         return copy
