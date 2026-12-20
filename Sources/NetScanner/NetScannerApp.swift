@@ -94,6 +94,7 @@ enum SidebarItem: Hashable {
     case replay
     case groups
     case assets
+    case ipam
     case host(String)   // 主機的 favoriteKey
 }
 
@@ -589,6 +590,7 @@ struct ContentView: View {
         case .replay: ReplayView(model: model, search: search)
         case .groups: GroupView(model: model, quality: quality, search: search)
         case .assets: AssetView(model: model, search: search)
+        case .ipam: IPAMView(model: model, search: search)
         case .inspections: InspectionView(model: model, search: search, book: model.inspections)
         case .report: AcceptanceView(model: model, quality: quality)
         case .diagnostics: DiagnosticsView(model: model.diagnostics, site: model.site, search: search, archive: model.evidence)
@@ -636,7 +638,7 @@ struct ContentView: View {
             hostBusy: session?.busy ?? false,
             decoding: session?.modbus.preview != nil,
             editingDevice: host.map { model.deviceDraft?.matches($0) == true } ?? false,
-            hasHosts: !model.hosts.isEmpty && page != .snapshots && page != .report && page != .groups && page != .assets && page != .inspections && page != .replay,
+            hasHosts: !model.hosts.isEmpty && page != .snapshots && page != .report && page != .groups && page != .assets && page != .ipam && page != .inspections && page != .replay,
             hasFavorites: !model.favorites.isEmpty,
             isFavorite: host.map { model.favoriteKey(for: $0) != nil } ?? false,
             scan: { selection = .all; model.startScan() },
@@ -723,6 +725,7 @@ struct ContentView: View {
         case .replay: String(localized: "離線重播")
         case .groups: String(localized: "智慧群組")
         case .assets: String(localized: "資產身分")
+        case .ipam: String(localized: "位址規劃")
         case .inspections: String(localized: "巡檢專案")
         case .report: String(localized: "工程驗收")
         case .diagnostics: String(localized: "網路診斷")
@@ -740,6 +743,7 @@ struct ContentView: View {
         case .replay: catalog.current.name
         case .groups: catalog.current.name
         case .assets: catalog.current.name
+        case .ipam: catalog.current.name
         case .snapshots, .diagnostics, .report, .inspections: catalog.current.name
         case .local, .routes: ""
         case .quality: quality.paused ? String(localized: "已暫停") : String(localized: "\(quality.targets.count) 台 · 每 \(Int(quality.interval)) 秒")
@@ -784,6 +788,7 @@ struct SidebarView: View {
                     Label("離線重播", systemImage: "archivebox").tag(SidebarItem.replay)
                     Label("智慧群組", systemImage: "calendar.badge.clock").tag(SidebarItem.groups)
                     Label("資產身分", systemImage: "person.text.rectangle").tag(SidebarItem.assets)
+                    Label("位址規劃", systemImage: "square.grid.3x3").tag(SidebarItem.ipam)
                     Label("工程驗收", systemImage: "doc.text.magnifyingglass")
                         .tag(SidebarItem.report)
                 }

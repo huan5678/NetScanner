@@ -9,6 +9,8 @@ import SwiftUI
     static let snapshotFolder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     static let showHistory = Notification.Name("QAShowSnapshotHistory")
     static var sidebarChanges = 0
+    static let ipamTable = Notification.Name("QAIPAMTable")
+    static let ipamFocus = Notification.Name("QAIPAMFocus")
     static let assetCompare = Notification.Name("QAAssetCompare")
     static let maintenancePreview = Notification.Name("QAMaintenancePreview")
     static let previewReplay = Notification.Name("QAReplay")
@@ -1345,6 +1347,36 @@ import SwiftUI
             },
             Scenario(id: "40c-identity-narrow", title: "位址紀錄", expect: "窄視窗") {
                 NotificationCenter.default.post(name: assetCompare, object: nil)
+                mainWindow()?.setContentSize(NSSize(width: 1000, height: 600))
+            },
+            Scenario(id: "41a-ipam", title: "位址規劃", expect: "256 / 254") {
+                mainWindow()?.setContentSize(NSSize(width: 1310, height: 880))
+                var plan = AddressPlan()
+                plan.ranges = [AddressReservation(first: "192.0.2.100", last: "192.0.2.179", dhcp: true, purpose: "Office")!]
+                let file = SiteFile<[String:AddressPlan]>(base: model.storageBase, siteID: model.site.id, name: "addressPlans")
+                try! file.save(["192.0.2.0/24": plan])
+                let targets = (1...254).map { IPv4.parse("192.0.2.\($0)")! }
+                for round in 0...1 {
+                    var hosts = [SnapshotHost]()
+                    for n in (round == 0 ? Array(1...38) : Array(1...18) + [21,21]) {
+                        var h = ScanHost(ipValue: targets[n-1])
+                        h.mac = String(format: "00:11:22:33:44:%02X", hosts.count+1)
+                        h.name = "QA-\(n)"
+                        hosts.append(SnapshotHost(h))
+                    }
+                    let snapshot = ScanSnapshot(siteID: model.site.id, name: "Rack A · S\(round+1)", time: Date().addingTimeInterval(Double(round-1)*3600),
+                                                targets: targets, ports: [], observed: hosts)
+                    try! await model.archive.save(snapshot)
+                }
+                selection.wrappedValue = .ipam
+                try? await Task.sleep(for: .milliseconds(450))
+                NotificationCenter.default.post(name: ipamFocus, object: nil)
+            },
+            Scenario(id: "41b-addresses", title: "位址規劃", expect: "表格") {
+                NotificationCenter.default.post(name: ipamTable, object: nil)
+            },
+            Scenario(id: "41c-ipam-narrow", title: "位址規劃", expect: "窄視窗") {
+                NotificationCenter.default.post(name: ipamTable, object: nil)
                 mainWindow()?.setContentSize(NSSize(width: 1000, height: 600))
             },
             Scenario(id: "26a-sites", title: "案場工作區：多個符合",
