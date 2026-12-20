@@ -2,6 +2,7 @@
 // QA 模式：只在用 -DQA 編譯的版本裡（scripts/qa-run.sh）。
 // 依序把視窗切到每個情景、截圖，寫出 manifest.json 給審查頁用，跑完自動結束。
 import AppKit
+import PDFKit
 import ScannerCore
 import SwiftUI
 
@@ -14,6 +15,7 @@ import SwiftUI
     static let showDNS = Notification.Name("ShowDNS")
     static let alertCommand = Notification.Name("AlertCommand")
     static let wifiMode = Notification.Name("WiFiMode")
+    static let caseDemo = Notification.Name("CaseDemo")
     static let clockSelection = Notification.Name("ClockSelection")
     static let showLabels = Notification.Name("ShowLabels")
     static let dualHistory = Notification.Name("QADualHistory")
@@ -1758,6 +1760,50 @@ import SwiftUI
             },
             Scenario(id:"52d-no-adapter",title:"Wi-Fi 品質",expect:"無網卡") {
                 NotificationCenter.default.post(name:wifiMode,object:2)
+            },
+            Scenario(id:"53a-review",title:"故障回溯",expect:"時間對齊與缺口") {
+                mainWindow()?.setContentSize(NSSize(width:1300,height:850))
+                selection.wrappedValue = .incidents
+                try? await Task.sleep(for:.milliseconds(350))
+                let t = Date().addingTimeInterval(-360)
+                let rows = [
+                    IncidentPoint(.ntp,.observed,"clock.example.test",at:t.addingTimeInterval(-50),value:-3.2,unit:"ms",errorMS:1.1),
+                    IncidentPoint(.snmp,.fault,"Core SW",at:t.addingTimeInterval(-3)),
+                    IncidentPoint(.wifi,.gap,"en0",at:t.addingTimeInterval(-2)),
+                    IncidentPoint(.modbus,.fault,"PLC-01",at:t),
+                    IncidentPoint(.ping,.fault,"PLC-01",at:t,end:t.addingTimeInterval(70)),
+                    IncidentPoint(.topology,.upstream,"PLC-01",at:t,parent:"Core SW"),
+                    IncidentPoint(.http,.fault,"Panel",at:t.addingTimeInterval(24)),
+                    IncidentPoint(.routes,.change,"en1",at:t.addingTimeInterval(26)),
+                    IncidentPoint(.ping,.cleared,"PLC-01",at:t.addingTimeInterval(70))
+                ]
+                var file = IncidentCase(anchor:t,minutes:5,points:rows)
+                file.title = "QA-042"
+                file.note = "QA-PRIVATE"
+                file.finding = .suspected
+                precondition(file.canSave)
+                model.cases.change { $0 = [file] }
+                let bytes = try! ReplayArchive(incident:file).encoded()
+                let reopened = try! ReplayArchive.decode(bytes).incident!
+                precondition(reopened.points.count == rows.count && reopened.finding == .suspected && reopened.cursor == t)
+                let document = PDFDocument(data:try! ReportPDF.incident(file))!
+                let text = document.string!
+                precondition(text.count > 80 && !text.contains("PRIVATE") && !text.contains("Core SW") && !text.contains("example.test"))
+                NotificationCenter.default.post(name:caseDemo,object:file)
+            },
+            Scenario(id:"53b-case",title:"工程師判讀",expect:"人工確認需佐證") {
+                var file = model.cases.value[0]
+                file.finding = .confirmed
+                file.note = "R1 / QA-042"
+                file.cursor = file.anchor.addingTimeInterval(26)
+                NotificationCenter.default.post(name:caseDemo,object:file)
+            },
+            Scenario(id:"53c-narrow",title:"故障回溯",expect:"窄視窗") {
+                mainWindow()?.setContentSize(NSSize(width:1000,height:600))
+            },
+            Scenario(id:"53d-pdf",title:"故障回溯",expect:"輸出排除設備名稱與自由註記") {
+                mainWindow()?.setContentSize(NSSize(width:1220,height:840))
+                NotificationCenter.default.post(name:caseDemo,object:nil)
             },
             Scenario(id: "26a-sites", title: "案場工作區：多個符合",
                      expect: "工具列顯示台中一廠，兩組設定檔符合相同網段，未自動切換。") {

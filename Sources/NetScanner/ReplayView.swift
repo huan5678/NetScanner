@@ -124,7 +124,7 @@ private struct ExportArchive: View {
                 HStack(alignment: .top, spacing: 20) {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 10) {
-                            ForEach(ReplayKind.allCases, id: \.self) { kind in
+                            ForEach(ReplayKind.allCases.filter { $0 != .incident }, id: \.self) { kind in
                                 Toggle(kind.title, isOn: toggle(\.kinds, kind))
                             }
                             Divider()
@@ -229,7 +229,7 @@ private struct OfflinePlayer: View {
         let end = max(archive.window.end, archive.entries.last?.time ?? archive.window.end)
         _start = State(initialValue: start)
         _end = State(initialValue: end)
-        _cursor = State(initialValue: archive.window.start.addingTimeInterval(archive.window.duration/2))
+        _cursor = State(initialValue: archive.caseCursor ?? archive.window.start.addingTimeInterval(archive.window.duration/2))
     }
 
     var body: some View {
@@ -251,7 +251,7 @@ private struct OfflinePlayer: View {
             }
             ScrollView(.horizontal) {
                 HStack {
-                    ForEach(ReplayKind.allCases, id: \.self) { kind in
+                    ForEach(ReplayKind.allCases.filter { archive.version == 3 ? $0 == .incident : $0 != .incident }, id: \.self) { kind in
                         Text(kind.title + " \(archive.manifest[kind] ?? 0)").font(.caption)
                             .foregroundStyle(archive.manifest[kind] == nil ? Color.secondary : .primary)
                     }
