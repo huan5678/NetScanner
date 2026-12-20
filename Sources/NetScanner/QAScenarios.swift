@@ -10,6 +10,7 @@ import SwiftUI
     static let showHistory = Notification.Name("QAShowSnapshotHistory")
     static var sidebarChanges = 0
     static let changeSimulation = Notification.Name("ChangeSimulation")
+    static let clockSelection = Notification.Name("ClockSelection")
     static let showLabels = Notification.Name("ShowLabels")
     static let dualHistory = Notification.Name("QADualHistory")
     static let dualPDF = Notification.Name("QADualPDF")
@@ -1658,6 +1659,19 @@ import SwiftUI
             Scenario(id:"47c-narrow",title:"解碼模擬器",expect:"窄視窗") {
                 mainWindow()?.setContentSize(NSSize(width:1000,height:600))
                 NotificationCenter.default.post(name:changeSimulation,object:true)
+            },
+            Scenario(id:"48a-time",title:"時間偏差",expect:"來源、門檻和歷史") {
+                mainWindow()?.setContentSize(NSSize(width:1240,height:810))
+                model.policy.set(.readOnly)
+                model.clockHealth.log.change { $0 = (0...8).map(ClockReading.fixture) }
+                selection.wrappedValue = .clockHealth
+            },
+            Scenario(id:"48b-unsynced",title:"來源未同步",expect:"無法判定") {
+                NotificationCenter.default.post(name:clockSelection,object:model.clockHealth.log.value[5].id)
+            },
+            Scenario(id:"48c-narrow",title:"時間偏差",expect:"誤差跨越門檻") {
+                mainWindow()?.setContentSize(NSSize(width:1000,height:600))
+                NotificationCenter.default.post(name:clockSelection,object:model.clockHealth.log.value[3].id)
             },
             Scenario(id: "26a-sites", title: "案場工作區：多個符合",
                      expect: "工具列顯示台中一廠，兩組設定檔符合相同網段，未自動切換。") {
