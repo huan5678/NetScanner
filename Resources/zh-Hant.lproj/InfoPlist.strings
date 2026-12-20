@@ -1,0 +1,2 @@
+"NSLocationWhenInUseUsageDescription" = "在案場紀錄顯示目前連線的 Wi-Fi 名稱與基地台識別碼。NetScanner 不記錄座標。";
+"NSLocationUsageDescription" = "在案場紀錄顯示目前連線的 Wi-Fi 名稱與基地台識別碼。NetScanner 不記錄座標。";

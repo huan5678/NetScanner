@@ -95,6 +95,7 @@ enum SidebarItem: Hashable {
     case groups
     case assets
     case overview
+    case wifi
     case alertCenter
     case services
     case certificates
@@ -120,6 +121,7 @@ enum SidebarItem: Hashable {
     let clockHealth: ClockWatch
     let certificates: CertificateWatch
     let services: ServiceWatch
+    let wifi: WirelessWatch
     var overviewID: UUID?
     let assets: AssetBook
     let addressHistory: AddressHistory
@@ -153,6 +155,7 @@ enum SidebarItem: Hashable {
         let base = URL.applicationSupportDirectory.appendingPathComponent(Bundle.main.bundleIdentifier ?? "NetScanner")
         #endif
         storageBase = base
+        wifi = WirelessWatch(base: base, siteID: site.id)
         services = ServiceWatch(base: base, siteID: site.id)
         certificates = CertificateWatch(base: base, site: site)
         clockHealth = ClockWatch(base: base, siteID: site.id)
@@ -193,6 +196,7 @@ enum SidebarItem: Hashable {
             session.modbus.writeArmed = false
         }
         addressHistory.stop()
+        wifi.stop()
         services.stop()
         certificates.stop()
         clockHealth.stop()
@@ -209,6 +213,7 @@ enum SidebarItem: Hashable {
     func retire() {
         retired = true
         addressHistory.stop()
+        wifi.stop()
         services.stop()
         certificates.retire()
         clockHealth.stop()
@@ -573,6 +578,7 @@ struct ContentView: View {
         .onChange(of: model.portFocus?.slot) {
             if model.portFocus != nil { search = ""; selection = .topology }
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in model.wifi.stop() }
         .onChange(of: model.policy.revision) { model.policyChanged() }
         .onChange(of: catalog.current.profile) { routes.profile = catalog.current.profile }
         .onChange(of: catalog.currentID) {
@@ -649,6 +655,7 @@ struct ContentView: View {
         case .certificates: CertificateView(model: model, search: search)
         case .services: ServiceHealthView(model: model, search: search)
         case .alertCenter: AlertCenterView(center: quality.alertCenter, search: search)
+        case .wifi: WiFiView(model: model, quality: quality, search: search)
         case .overview: DeviceOverviewView(model: model, quality: quality, search: search, selection: $selection)
         case .assets: AssetView(model: model, search: search) { id in
             model.overviewID = id

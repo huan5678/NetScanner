@@ -35,6 +35,12 @@ Only use NetScanner on networks you own or have permission to maintain. To chang
 
 ## Field workflows
 
+### Compare Wi-Fi quality with connection events
+
+**Wi-Fi quality** samples the Mac’s current connection every five seconds. Select an existing Ping target to align nearby samples and route changes. Gaps remain blank. The site keeps the latest 4,320 readings. Clear history to remove the site's local Wi-Fi log.
+
+SSID and BSSID recording starts off. Enable it to request macOS location access for network identifiers. Coordinates are never collected. Two consecutive observations with matching SSIDs and different BSSIDs indicate a possible roam. Missing identifiers, a sampling gap or an adapter change prevent this inference. Changes between samples may be missed.
+
 ### Triage current alerts
 
 Open **Alert center** to see events from Ping, SNMP, Modbus polling, NTP, TLS and service checks. Click a count to filter, add a note to acknowledge, snooze reminders or close a recovered event. Configure severity, trigger delay and the number of consecutive good readings per source. New events use the new rules. Existing per-device notifications stay available.

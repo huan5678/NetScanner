@@ -1,0 +1,2 @@
+"NSLocationWhenInUseUsageDescription" = "接続中の Wi-Fi 名とアクセスポイントの識別子を現場の履歴に表示します。位置座標は記録しません。";
+"NSLocationUsageDescription" = "接続中の Wi-Fi 名とアクセスポイントの識別子を現場の履歴に表示します。位置座標は記録しません。";

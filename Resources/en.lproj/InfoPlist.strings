@@ -1,0 +1,2 @@
+"NSLocationWhenInUseUsageDescription" = "Show the connected Wi-Fi name and access point identifier in the site history. NetScanner does not collect coordinates.";
+"NSLocationUsageDescription" = "Show the connected Wi-Fi name and access point identifier in the site history. NetScanner does not collect coordinates.";
