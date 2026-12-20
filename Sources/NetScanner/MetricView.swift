@@ -127,18 +127,15 @@ import UserNotifications
             let effective = quality.schedule.mode(ip, at: t)
             if effective != .pause {
                 message = values?.isEmpty == false ? "" : String(localized: "讀取失敗")
-                let alerts = record(definitions, values: values ?? [:], at: t, muted: effective != nil)
-                #if !QA
-                if !alerts.isEmpty, quality.alerts.contains(ip), !quality.denied, effective == nil,
-                   model.site.id == SiteCatalog.shared.currentID, !Task.isCancelled {
-                    let note = UNMutableNotificationContent()
-                    note.title = String(localized: "自訂監測") + " · " + model.displayName(host)
-                    note.body = String(localized: "已超過告警上限") + " · " + alerts.joined(separator: " · ")
-                    note.userInfo = ["qualitySite": model.site.id]
-                    do { try await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: note, trigger: nil)) }
-                    catch { message = error.localizedDescription }
+                _ = record(definitions, values: values ?? [:], at: t, muted: effective != nil)
+                for d in definitions {
+                    guard d.limit != nil, let point = series[d.id]?.points.last,
+                          point.time == t, let value = point.value else { continue }
+                    quality.alertCenter.receive(AlertSignal(.snmp,key:host.favoriteKey + "/" + d.id.uuidString,
+                        target:model.displayName(host),ip:ip,at:t,unhealthy:series[d.id]?.breached == true,
+                        detail:d.name + " · " + value.formatted() + " " + d.unit,interval:interval),
+                        legacy:quality.alerts.contains(ip))
                 }
-                #endif
             }
             try? await Task.sleep(for: .seconds(interval))
         }

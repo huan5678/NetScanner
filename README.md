@@ -35,6 +35,12 @@ Only use NetScanner on networks you own or have permission to maintain. To chang
 
 ## Field workflows
 
+### Triage current alerts
+
+Open **Alert center** to see events from Ping, SNMP, Modbus polling, NTP, TLS and service checks. Click a count to filter, add a note to acknowledge, snooze reminders or close a recovered event. Configure severity, trigger delay and the number of consecutive good readings per source. New events use the new rules. Existing per-device notifications stay available.
+
+The menu bar shows pending attention beside a bell. A verified, recently observed failed parent can suppress duplicate downstream notifications. Uncertain links and critical alerts do not inherit this suppression. Maintenance and snooze reduce notifications while retaining history.
+
 ### Check an application response or DNS answer
 
 In **Service health**, choose HTTP or a DNS record type. Set the expected HTTP status or the resolver IP, expected A, AAAA or CNAME and minimum TTL. Enter the latency limit in milliseconds. Mark the VPN state before measuring. Compare success rates for matching conditions and save the selected result under **Diagnostics** in the acceptance report.

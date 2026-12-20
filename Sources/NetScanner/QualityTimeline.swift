@@ -34,6 +34,10 @@ struct QualityMenuLabel: View {
             if !model.schedule.active.isEmpty { Image(systemName: "calendar.badge.clock") }
             Image(systemName: model.paused ? "pause.circle" : model.problemCount > 0 ? "exclamationmark.triangle" : "waveform.path.ecg")
             if !model.paused && model.problemCount > 0 { Text(String(model.problemCount)) }
+            if model.alertCenter.book.value.outstanding > 0 {
+                Image(systemName:"bell.badge")
+                Text(String(model.alertCenter.book.value.outstanding))
+            }
         }
     }
 }
@@ -72,6 +76,17 @@ struct QualityMenu: View {
                     Text("\(group.members.filter(\.recovered).count) 台已恢復")
                 }.font(.callout).padding(8).background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
             }
+            Button {
+                Monitoring.shared.alertsRequested = true
+                openWindow(id:"main")
+                NSApp.activate()
+            } label: {
+                HStack {
+                    Label("告警中心",systemImage:"bell.badge")
+                    Spacer()
+                    Text(verbatim:String(model.alertCenter.book.value.outstanding)).font(Theme.mono(15,.bold))
+                }
+            }.buttonStyle(.plain)
             if model.denied { Text("通知權限已關閉").foregroundStyle(.secondary) }
             if model.targets.isEmpty { Text("還沒有要監測的主機").foregroundStyle(.secondary) }
             ScrollView {

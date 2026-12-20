@@ -445,6 +445,12 @@ struct WalkRow: Identifiable {
                     if case .invalid = error { throw error }
                     trend?.record(Date(), regs: nil, rows: nil, error: error)
                 }
+                if let status = trend?.reads.last?.status, let source = trend?.source,
+                   source.siteID == SiteCatalog.shared.currentID {
+                    Monitoring.shared.quality.alertCenter.receive(AlertSignal(.modbus,
+                        key:"\(source.hostKey)/\(source.unit)/\(source.port)/\(source.table.rawValue)",target:"\(ip) · U\(source.unit)",
+                        ip:IPv4.parse(ip),at:Date(),unhealthy:status.failed,detail:status.title,interval:source.interval))
+                }
                 state = .running
                 let wait = pollInterval - Date().timeIntervalSince(t)
                 if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }

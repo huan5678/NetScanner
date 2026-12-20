@@ -7,10 +7,12 @@ import UserNotifications
 @MainActor @Observable final class Monitoring {
     static let shared = Monitoring()
     var quality = QualityModel(site: SiteCatalog.shared.current)
+    var alertsRequested = false
     var requested = false
     let routes = RoutesModel()
 
     func change(to site: Site) {
+        alertsRequested = false
         quality.stopMonitoring()
         quality = QualityModel(site: site)
         if let network = routes.network { quality.routeChanged(network.key.replacingOccurrences(of: "|", with: " · ")) }
@@ -22,6 +24,7 @@ import UserNotifications
     static let keep: TimeInterval = 1800
     static let span: TimeInterval = 300
     let site: Site
+    let alertCenter: AlertCenter
     var targets: [UInt32] = []
     var names: [UInt32: String] = [:]
     var samples: [UInt32: [PingSample]] = [:]
@@ -78,6 +81,7 @@ import UserNotifications
         #else
         let base = URL.applicationSupportDirectory.appendingPathComponent(Bundle.main.bundleIdentifier ?? "NetScanner")
         #endif
+        alertCenter = AlertCenter(site:site,base:base)
         let url = base.appendingPathComponent("Quality").appendingPathComponent(site.id + ".json")
         file = url
         scheduleFile = SiteFile(base: base, siteID: site.id, name: "maintenance")
@@ -286,7 +290,9 @@ import UserNotifications
         let waiting = schedule.waiting(ip)
         let reminder = waiting && schedule.reminder(ip, sample: s, down: state == .down, enabled: alerts)
         if waiting && !schedule.waiting(ip) { persistMaintenance() }
-        if entered || reminder { enqueue(ip) }
+        let emit = alertCenter.receive(AlertSignal(.ping,key:IPv4.string(ip),target:names[ip] ?? IPv4.string(ip),ip:ip,
+            at:s.t,unhealthy:state == .down,detail:qualityText(state),interval:interval),legacy:alerts.contains(ip))
+        if emit || (reminder && alertCenter.eligiblePing(ip)) { enqueue(ip) }
         if entered || now.timeIntervalSince(lastSave) >= 20 { flush() }
     }
 
@@ -340,7 +346,7 @@ import UserNotifications
             do { try await Task.sleep(for: .seconds(QualityHistory.groupWindow)) } catch { return }
             guard let self, ticket == generation, site.id == SiteCatalog.shared.currentID else { return }
             let group = batch.drain(enabled: alerts).filter {
-                self.schedule.mode($0, at: Date()) == nil && self.status($0) == .down
+                self.schedule.mode($0, at: Date()) == nil && self.status($0) == .down && self.alertCenter.eligiblePing($0)
             }
             guard !group.isEmpty, !denied, Bundle.main.bundleIdentifier != nil else { return }
             let content = UNMutableNotificationContent()

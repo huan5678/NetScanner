@@ -12,6 +12,7 @@ import SwiftUI
     static let changeSimulation = Notification.Name("ChangeSimulation")
     static let certificateSelection = Notification.Name("CertificateSelection")
     static let showDNS = Notification.Name("ShowDNS")
+    static let alertCommand = Notification.Name("AlertCommand")
     static let clockSelection = Notification.Name("ClockSelection")
     static let showLabels = Notification.Name("ShowLabels")
     static let dualHistory = Notification.Name("QADualHistory")
@@ -105,6 +106,10 @@ import SwiftUI
             var entry = ["id": prefix + sc.id, "title": sc.title, "expect": sc.expect, "image": file]
             if let d = defaultButtonTitle(), !d.isEmpty { entry["auto"] = "對話框的預設按鈕（Return）：\(d)" }
             manifest.append(entry)
+            if sc.id == "51d-rules" {
+                NotificationCenter.default.post(name:alertCommand,object:"close")
+                try? await Task.sleep(for:.milliseconds(400))
+            }
             if sc.id == "44d-redacted" {
                 NotificationCenter.default.post(name: dualPDF, object: nil)
                 try? await Task.sleep(for: .milliseconds(380))
@@ -1707,6 +1712,36 @@ import SwiftUI
             },
             Scenario(id:"50c-narrow",title:"服務健康",expect:"VPN 前後對照") {
                 mainWindow()?.setContentSize(NSSize(width:1000,height:600))
+            },
+            Scenario(id:"51a-alerts",title:"告警中心",expect:"多來源、確認與恢復") {
+                mainWindow()?.setContentSize(NSSize(width:1240,height:800))
+                var journal = AlertJournal()
+                let t = Date().addingTimeInterval(-240)
+                let names = ["Core SW","PLC-02","time.example.test","app.example.test","NAS-03","Edge SW"]
+                let sources: [AlertSource] = [.ping,.modbus,.ntp,.http,.tls,.snmp]
+                for i in 0..<6 {
+                    var rule = AlertRule()
+                    if i == 0 { rule.severity = .critical }
+                    try! journal.set(rule,for:sources[i])
+                    let detail = ["192.0.2.1","U1 · TCP 502","124 ms","HTTP 503","≤ 14 d","66 °C"]
+                    journal.observe(AlertSignal(sources[i],key:names[i],target:names[i],at:t.addingTimeInterval(Double(10*i)),
+                                                unhealthy:true,detail:detail[i],interval:1),maintenance:i==1,upstreamDown:i==5)
+                }
+                journal.acknowledge(journal.events[2].id,note:"OPS-42",at:t.addingTimeInterval(90))
+                journal.snooze(journal.events[1].id,until:Date().addingTimeInterval(900),at:t.addingTimeInterval(100))
+                precondition(journal.outstanding == 5)
+                quality.alertCenter.book.change { $0 = journal }
+                selection.wrappedValue = .alertCenter
+            },
+            Scenario(id:"51b-snooze",title:"暫緩通知",expect:"註記保留") {
+                NotificationCenter.default.post(name:alertCommand,object:quality.alertCenter.book.value.events[1].id)
+            },
+            Scenario(id:"51c-narrow",title:"告警中心",expect:"窄視窗") {
+                mainWindow()?.setContentSize(NSSize(width:1000,height:600))
+                NotificationCenter.default.post(name:alertCommand,object:quality.alertCenter.book.value.events[5].id)
+            },
+            Scenario(id:"51d-rules",title:"告警規則",expect:"遲滯與分級") {
+                NotificationCenter.default.post(name:alertCommand,object:"open")
             },
             Scenario(id: "26a-sites", title: "案場工作區：多個符合",
                      expect: "工具列顯示台中一廠，兩組設定檔符合相同網段，未自動切換。") {

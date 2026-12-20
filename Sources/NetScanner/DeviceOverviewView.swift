@@ -125,6 +125,17 @@ private struct DeviceSummary: View {
                             readings(h, since: start, now: tick.date)
                         }
                         recentEvents(h, since: start)
+                        let alarms = quality.alertCenter.book.value.events.filter {
+                            $0.ip == h.ipValue && $0.started >= start && $0.state.unresolved
+                        }
+                        ForEach(alarms.prefix(3)) { alarm in
+                            Button {
+                                quality.alertCenter.requested = alarm.id
+                                selection = .alertCenter
+                            } label: {
+                                Label(alarm.source.rawValue + " · " + alarm.state.title,systemImage:"bell.badge")
+                            }
+                        }
                     }
                 }
                 upstream
