@@ -94,6 +94,7 @@ enum SidebarItem: Hashable {
     case replay
     case groups
     case assets
+    case overview
     case ipam
     case topology
     case dual
@@ -108,6 +109,7 @@ enum SidebarItem: Hashable {
     let archive: SnapshotArchive
     let evidence: EvidenceArchive
     let inspections: InspectionBook
+    var overviewID: UUID?
     let assets: AssetBook
     let addressHistory: AddressHistory
     let topology: TopologyBook
@@ -610,7 +612,12 @@ struct ContentView: View {
         case .routes: RoutesView(model: routes, search: search, refreshToken: localRefresh)
         case .replay: ReplayView(model: model, search: search)
         case .groups: GroupView(model: model, quality: quality, search: search)
-        case .assets: AssetView(model: model, search: search)
+        case .overview: DeviceOverviewView(model: model, quality: quality, search: search, selection: $selection)
+        case .assets: AssetView(model: model, search: search) { id in
+            model.overviewID = id
+            search = ""
+            selection = .overview
+        }
         case .ipam: IPAMView(model: model, search: search)
         case .topology: TopologyView(model: model, search: search, selection: $selection)
         case .dual: DualStackView(model: model, search: search)
@@ -673,7 +680,8 @@ struct ContentView: View {
             toggleFavorite: { if let host { model.toggleFavorite(host) } },
             toggleInspector: { showInspector.toggle() },
             exportCSV: { model.exportCSV(model.sortedHosts) },
-            connect: { connecting = true })
+            connect: { connecting = true },
+            overview: { search = ""; selection = .overview })
     }
 
     /// 工具列的主要動作：我的最愛是「重掃最愛」；掃描網段在「所有主機」頁上方，主機頁的執行鈕在工具切換旁
@@ -739,24 +747,8 @@ struct ContentView: View {
     }
 
     private var title: String {
-        switch selection ?? .all {
-        case .all: String(localized: "所有主機")
-        case .snapshots: String(localized: "掃描快照")
-        case .favorites: String(localized: "我的最愛")
-        case .local: String(localized: "本機連線")
-        case .routes: String(localized: "本機路由")
-        case .replay: String(localized: "離線重播")
-        case .groups: String(localized: "智慧群組")
-        case .assets: String(localized: "資產身分")
-        case .ipam: String(localized: "位址規劃")
-        case .topology: String(localized: "網路拓樸")
-        case .dual: String(localized: "雙協定設備")
-        case .inspections: String(localized: "巡檢專案")
-        case .report: String(localized: "工程驗收")
-        case .diagnostics: String(localized: "網路診斷")
-        case .quality: String(localized: "連線品質")
-        case .host(let key): model.host(for: key).map { model.displayName($0) } ?? "NetScanner"
-        }
+        if case .host(let key) = selection { return model.host(for: key).map { model.displayName($0) } ?? "NetScanner" }
+        return ToolSection.tools.first { $0.item == (selection ?? .all) }?.title ?? "NetScanner"
     }
 
     private var subtitle: String {
@@ -765,16 +757,10 @@ struct ContentView: View {
             model.hosts.isEmpty ? (model.scanTask == nil ? String(localized: "尚未掃描") : model.status)
                 : String(localized: "\(model.hosts.count) 台 · \(model.openPortCount) 個開放 port")
         case .favorites: String(localized: "\(model.favorites.count) 台 · 依 MAC 記住")
-        case .replay: catalog.current.name
-        case .groups: catalog.current.name
-        case .assets: catalog.current.name
-        case .ipam: catalog.current.name
-        case .topology: catalog.current.name
-        case .dual: catalog.current.name
-        case .snapshots, .diagnostics, .report, .inspections: catalog.current.name
         case .local, .routes: ""
         case .quality: quality.paused ? String(localized: "已暫停") : String(localized: "\(quality.targets.count) 台 · 每 \(Int(quality.interval)) 秒")
         case .host(let key): model.host(for: key)?.ip ?? ""
+        default: catalog.current.name
         }
     }
 }
@@ -793,34 +779,7 @@ struct SidebarView: View {
 
     var body: some View {
             List(selection: $selection) {
-                Section("總覽") {
-                    Label("所有主機", systemImage: "network")
-                        .badge(model.hosts.count)
-                        .tag(SidebarItem.all)
-                    Label("我的最愛", systemImage: "star")
-                        .tag(SidebarItem.favorites)
-                    Label("掃描快照", systemImage: "rectangle.on.rectangle")
-                        .tag(SidebarItem.snapshots)
-                    Label("本機連線", systemImage: "laptopcomputer")
-                        .tag(SidebarItem.local)
-                    Label("本機路由", systemImage: "arrow.triangle.branch")
-                        .tag(SidebarItem.routes)
-                    // 有不穩或斷線的主機才顯示數字
-                    Label("連線品質", systemImage: "waveform.path.ecg")
-                        .badge(quality.problemCount)
-                        .tag(SidebarItem.quality)
-                    Label("網路診斷", systemImage: "point.3.connected.trianglepath.dotted")
-                        .tag(SidebarItem.diagnostics)
-                    Label("巡檢專案", systemImage: "checklist").tag(SidebarItem.inspections)
-                    Label("離線重播", systemImage: "archivebox").tag(SidebarItem.replay)
-                    Label("智慧群組", systemImage: "calendar.badge.clock").tag(SidebarItem.groups)
-                    Label("資產身分", systemImage: "person.text.rectangle").tag(SidebarItem.assets)
-                    Label("位址規劃", systemImage: "square.grid.3x3").tag(SidebarItem.ipam)
-                    Label("網路拓樸", systemImage: "point.3.connected.trianglepath.dotted").tag(SidebarItem.topology)
-                    Label("雙協定設備", systemImage: "network").tag(SidebarItem.dual)
-                    Label("工程驗收", systemImage: "doc.text.magnifyingglass")
-                        .tag(SidebarItem.report)
-                }
+                ToolNavigation(selection: selection, hosts: model.hosts.count, problems: quality.problemCount)
                 let favs = model.favorites.sorted { $0.value.ipValue < $1.value.ipValue }.filter { matches($0.value) }
                 if !favs.isEmpty {
                     Section("我的最愛") {

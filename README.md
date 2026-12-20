@@ -35,6 +35,12 @@ Only use NetScanner on networks you own or have permission to maintain. To chang
 
 ## Field workflows
 
+### Check a device before visiting the site
+
+Choose **Device overview** (⌥⌘D) or open the selected device from **Assets**. Compare recent Ping, SNMP and Modbus readings with their timestamps, see the upstream port and inspect project revisions or photos. This page uses existing observations only. Confirm ambiguous device links in Assets first. When two devices share an address, IP-only observations are withheld.
+
+Control-click a tool to pin it. Collapse sections to keep frequently used hosts in reach.
+
 ### Two sites use the same IP address
 
 At Plant 1, `192.168.1.21` belongs to the Line 1 PLC. At Plant 2, it belongs to a power meter. Create a site for each plant in the toolbar. Each site keeps its own address range, port preferences, favorites, known devices, notes, and Modbus labels. Renaming a site preserves its records.

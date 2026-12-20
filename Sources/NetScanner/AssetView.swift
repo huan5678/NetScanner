@@ -41,6 +41,7 @@ extension AppModel {
 struct AssetView: View {
     let model: AppModel
     let search: String
+    let showOverview: (UUID) -> Void
     @State private var snapshots: [ScanSnapshot] = []
     @State private var ready = false
     @State private var selected: UUID?
@@ -150,7 +151,11 @@ struct AssetView: View {
 
     private func detail(_ item: Asset) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(item.name).font(.title2.bold())
+            HStack {
+                Text(item.name).font(.title2.bold())
+                Spacer()
+                Button("設備總覽") { showOverview(item.id) }
+            }
             Text(verbatim: "ID " + item.id.uuidString).font(Theme.mono(11)).textSelection(.enabled)
             HStack {
                 Button("關聯網卡…") {
