@@ -29,6 +29,7 @@ public enum InspectionStatus: String, Codable, CaseIterable, Sendable {
 public struct InspectionRule: Codable, Sendable, Equatable {
     public var limit = 30
     public var port = 443
+    public var preset: RoutinePreset?
     public init() {}
     public var valid: Bool { (1...60000).contains(limit) && (1...65535).contains(port) }
     public func text(_ kind: InspectionKind) -> String {
@@ -36,7 +37,7 @@ public struct InspectionRule: Codable, Sendable, Equatable {
         case .latency: "ICMP ≤ \(limit) ms"
         case .service: "TCP \(port)"
         case .label: String(localized: "設備標籤與圖面一致")
-        case .wiring: String(localized: "線號及端子核對")
+        case .wiring: preset?.instruction ?? String(localized: "線號及端子核對")
         }
     }
 }
@@ -66,6 +67,7 @@ public struct InspectionTask: Identifiable, Codable, Sendable, Equatable {
     public var kind: InspectionKind
     public var rule: InspectionRule
     public var samples: [InspectionSample] = []
+    public internal(set) var carriedStatus: InspectionStatus?
     var awaiting: Bool?
     public var status: InspectionStatus {
         guard awaiting != true, let original = samples.last else { return .pending }
@@ -215,6 +217,7 @@ public struct InspectionImport: Identifiable, Sendable {
 @MainActor @Observable public final class InspectionBook {
     public struct State: Codable, Sendable {
         public var projects: [InspectionProject] = []
+        var routines: RoutinePlanner? = RoutinePlanner()
         public var selected: UUID?
         public init() {}
     }
@@ -234,7 +237,9 @@ public struct InspectionImport: Identifiable, Sendable {
         do {
             let saved = try file.load() ?? State()
             guard saved.projects.allSatisfy({ $0.siteID == site.id }) else { throw SnapshotError.wrongSite }
+            guard saved.routines?.schedules.allSatisfy({ $0.siteID == site.id }) != false else { throw SnapshotError.wrongSite }
             state = saved
+            if state.routines == nil { state.routines = RoutinePlanner() }
         } catch { message = error.localizedDescription; blocked = true }
     }
 
@@ -312,5 +317,47 @@ public struct InspectionImport: Identifiable, Sendable {
                 commit(next)
             }
         }
+    }
+}
+
+extension InspectionBook {
+    public var routines: RoutinePlanner { state.routines ?? RoutinePlanner() }
+
+    @discardableResult public func plan(_ update: (inout RoutinePlanner) throws -> Void) -> Bool {
+        var next = state
+        var planner = routines
+        do {
+            try update(&planner)
+            guard planner.schedules.allSatisfy({ $0.siteID == site.id }) else { throw SnapshotError.wrongSite }
+            next.routines = planner
+            return commit(next)
+        } catch { message = error.localizedDescription; return false }
+    }
+
+    public func catchUp(at time: Date = Date()) {
+        var planner = routines
+        guard planner.catchUp(at:time) > 0 else { return }
+        var next = state
+        next.routines = planner
+        commit(next)
+    }
+
+    /// Commit the ticket link and the new, unmeasured project in one site-file write.
+    @discardableResult public func openTicket(_ id: String, carry: Bool) -> Bool {
+        guard !running, let ticket = routines.tickets.first(where:{ $0.id == id }) else { return false }
+        if let existing = ticket.project {
+            select(existing)
+            return current?.id == existing
+        }
+        guard let project = routines.work(ticket,projects:state.projects,carry:carry), project.siteID == site.id,
+              project.devices.allSatisfy(\.valid), !project.devices.isEmpty else { return false }
+        var next = state
+        var planner = routines
+        do { try planner.link(ticket,to:project.id) }
+        catch { message = error.localizedDescription; return false }
+        next.routines = planner
+        next.projects.append(project)
+        next.selected = project.id
+        return commit(next)
     }
 }

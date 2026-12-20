@@ -35,6 +35,12 @@ Only use NetScanner on networks you own or have permission to maintain. To chang
 
 ## Field workflows
 
+### Schedule repeat inspections
+
+Create a device list in **Inspections**. In **Scheduled inspections → Templates**, choose a version for PLCs, switches, NAS, Wi-Fi, CCTV or installation work. Save edits as a new version. A schedule keeps its chosen version, device names, addresses and time zone.
+
+Daily, weekly or monthly due dates create local tasks only. NetScanner catches up when the site reopens. Select a task to compare conditions, carry unfinished checks forward or open a new work package. Passed readings, evidence and authorizations are never copied. Review targets in Inspections before running checks.
+
 ### Reconstruct an incident
 
 Choose **Incident review** from an alert or capture a window of ±1, 5, 15 or 60 minutes. Select a point or move the shared cursor. Review missing sources, time uncertainty, affected targets and upstream links before adding an assessment. Confirmation requires a note. Events close together may be related without sharing a cause.

@@ -100,3 +100,82 @@ private actor InspectionFixture {
     let result = await job.measure()
     #expect(result.status == .pass && server.functions.isEmpty)
 }
+
+@Test func scheduleUsesOriginalCalendarDayAndSurvivesRestart() throws {
+    var planner = RoutinePlanner()
+    var calendar = Calendar(identifier:.gregorian)
+    calendar.timeZone = try #require(TimeZone(identifier:"Asia/Taipei"))
+    func date(_ month: Int,_ day: Int) -> Date {
+        calendar.date(from:DateComponents(year:2028,month:month,day:day,hour:9))!
+    }
+    let original = planner.templates[0]
+    let schedule = try RoutineSchedule(name:"PLC",template:original,from:project(),start:date(1,31),
+                                      interval:.monthly,zone:calendar.timeZone)
+    #expect(schedule.due(1) == date(2,29))
+    #expect(schedule.due(2) == date(3,31))
+    #expect(throws:SnapshotError.self) { try planner.schedule(schedule,siteID:"other") }
+    try planner.schedule(schedule,siteID:inspectionSite.id)
+    var revised = original
+    revised.rule.limit = 250
+    try planner.save(revised)
+    #expect(planner.templates.count == 7)
+    #expect(planner.templates.last?.version == 2)
+    #expect(planner.schedules[0].template == original)
+    let catchup = planner.catchUp(at:date(3,31))
+    #expect(catchup == 3)
+    planner = try JSONDecoder().decode(RoutinePlanner.self,from:JSONEncoder().encode(planner))
+    let repeatCount = planner.catchUp(at:date(3,31))
+    #expect(repeatCount == 0)
+    #expect(Set(planner.tickets.map(\.id)).count == 3)
+    let projected = planner.forecasts(in:DateInterval(start:date(4,1),end:date(5,1)))
+    #expect(projected.map { $0.1 } == [date(4,30)])
+    #expect(planner.tickets.count == 3)
+    planner.stop(schedule.id)
+    planner.catchUp(at:date(4,30))
+    #expect(planner.tickets.count == 3)
+}
+
+@MainActor @Test func scheduledWorkIsAtomicLocalAndDoesNotCarryEvidence() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at:dir) }
+    let book = InspectionBook(site:inspectionSite,base:dir)
+    var prior = project(1)
+    let latency = prior.tasks.first { $0.kind == .latency }!
+    try prior.record(InspectionSample(status:.pass,rule:latency.rule,value:3),for:latency.id)
+    book.add(prior)
+    let day = Date(timeIntervalSince1970:1_700_000_000)
+    let template = try #require(book.routines.templates.first { $0.preset == .construction })
+    let plan = try RoutineSchedule(name:"R",template:template,from:prior,start:day,interval:.weekly)
+    book.plan { try $0.schedule(plan,siteID:inspectionSite.id) }
+    book.catchUp(at:day.addingTimeInterval(15*86400))
+    #expect(book.routines.tickets.count == 3 && book.state.projects.count == 1 && !book.running)
+    let ticket = try #require(book.routines.tickets.first)
+    let noCarry = try #require(book.routines.work(ticket,projects:[prior],carry:false))
+    #expect(noCarry.tasks.count == 2)
+    #expect(book.openTicket(ticket.id,carry:true))
+    let next = try #require(book.current)
+    #expect(next.tasks.count == 3)
+    #expect(next.tasks.allSatisfy { $0.carriedStatus == .pending })
+    #expect(noCarry.tasks.allSatisfy { $0.carriedStatus == nil })
+    #expect(next.tasks.allSatisfy { $0.status == .pending && $0.samples.isEmpty })
+    #expect(next.interrupted == false && next.revisions.isEmpty && next.photos.isEmpty)
+    let reload = InspectionBook(site:inspectionSite,base:dir)
+    reload.catchUp(at:day.addingTimeInterval(15*86400))
+    #expect(reload.openTicket(ticket.id,carry:true))
+    #expect(reload.current == next && reload.state.projects.count == 2)
+    #expect(reload.routines.tickets.count == 3 && !reload.running)
+    #expect(InspectionBook(site:Site(id:"other",name:"Other"),base:dir).routines.tickets.isEmpty)
+}
+
+@Test func legacyInspectionStateAndDailySchedule() throws {
+    let existing = try JSONDecoder().decode(InspectionBook.State.self,from:Data(#"{"projects":[]}"#.utf8))
+    #expect(existing.routines == nil)
+    var board = RoutinePlanner()
+    let start = Date(timeIntervalSince1970:1_700_000_000)
+    let plan = try RoutineSchedule(name:"daily",template:board.templates[2],from:project(1),start:start,
+                                   interval:.daily,zone:TimeZone(secondsFromGMT:0)!)
+    try board.schedule(plan,siteID:inspectionSite.id)
+    board.catchUp(at:start.addingTimeInterval(90*86400))
+    #expect(board.tickets.count == 91)
+    #expect(board.tickets[90].due == start.addingTimeInterval(90*86400))
+}
