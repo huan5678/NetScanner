@@ -171,6 +171,7 @@ import SwiftUI
         paragraph(report.project, size: 21, bold: true)
         paragraph([report.site, report.date, report.engineer].filter { !$0.isEmpty }.joined(separator: "   /   "), color: gray)
         let totals = ReportVerdict.allCases.map { "\($0.title)  \(report.count($0))" }.joined(separator: "     ·     ")
+        paragraph(report.revisionCaption, size: 11, color: gray)
         if let inspection = report.inspectionSummary {
             paragraph(inspection, size: 13, bold: true)
         }
@@ -228,6 +229,17 @@ import SwiftUI
             paragraph(detail.title, size: 15, bold: true)
             paragraph(detail.source, size: 10, color: gray)
             table(detail.headers, detail.rows, weights: detail.headers.count == 3 ? [23,38,39] : [25,30,25,20])
+        }
+        for attachment in report.attachments {
+            guard let image = NSImage(data: attachment.jpeg), image.size.width > 0, image.size.height > 0 else { continue }
+            let scale = min(width / image.size.width, 310 / image.size.height)
+            let height = image.size.height * scale
+            if y + height + 62 > bottom { beginPage() }
+            paragraph(attachment.title, size: 13, bold: true)
+            if y + height > bottom { beginPage() }
+            image.draw(in: CGRect(x: 40, y: y, width: image.size.width * scale, height: height),
+                       from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            y += height + 16
         }
     }
 }

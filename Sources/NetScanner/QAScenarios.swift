@@ -9,6 +9,8 @@ import SwiftUI
     static let snapshotFolder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     static let showHistory = Notification.Name("QAShowSnapshotHistory")
     static var sidebarChanges = 0
+    static let reviewVersions = Notification.Name("QAReviewVersions")
+    static let reviewPhotos = Notification.Name("QAReviewPhotos")
     static let inspectionMissing = Notification.Name("QAInspectionMissing")
     static let showWindow = Notification.Name("QAWindow")
     static let reviewReport = Notification.Name("QAReviewReport")
@@ -201,6 +203,48 @@ import SwiftUI
             }
         }
         return project
+    }
+
+    static func revisionDemo(_ site: Site) -> InspectionProject {
+        var p = InspectionProject(siteID: site.id, name: "Line 1 · QA", client: "Field Demo")
+        let start = Date().addingTimeInterval(-7200)
+        for (i, value) in [37,46,33,6,4,3,15].enumerated() {
+            let d = InspectionDevice(name: "Station-\(i+1)", ip: "192.0.2.\(i+1)", checks: [.latency], rule: .init())
+            p.devices.append(d)
+            try! p.record(.init(status: value > 30 ? .fail : .pass, rule: .init(), value: Double(value), time: start), for: d.tasks[0].id)
+        }
+        for i in 0...1 {
+            let image = NSImage(size: NSSize(width: 640, height: 350))
+            image.lockFocus()
+            NSColor.darkGray.setFill()
+            NSRect(x: 0, y: 0, width: 640, height: 350).fill()
+            for row in 0..<3 {
+                NSColor.black.setFill()
+                NSRect(x: 35, y: 30 + row*80, width: 570, height: 68).fill()
+                for n in 0..<12 {
+                    NSColor.gray.setFill()
+                    NSRect(x: 56 + n*44, y: 50 + row*80, width: 32, height: 26).fill()
+                    NSColor.green.setFill()
+                    NSRect(x: 58 + n*44, y: 40 + row*80, width: 6, height: 4).fill()
+                }
+            }
+            ((i == 0 ? "A-03   /   QA" : "OMITTED") as NSString).draw(at: NSPoint(x: 36,y: 280),
+                 withAttributes: [.font: NSFont.monospacedSystemFont(ofSize: 28, weight: .bold), .foregroundColor: NSColor.white])
+            image.unlockFocus()
+            let png = NSBitmapImageRep(data: image.tiffRepresentation!)!.representation(using: .png, properties: [:])!
+            var photo = try! InspectionPhoto(data: png, deviceID: p.devices[1].id, role: i == 0 ? .cabinet : .before)
+            photo.include = i == 0
+            try! p.attach(photo)
+        }
+        try! p.finalize(at: start.addingTimeInterval(30))
+        var rule = InspectionRule()
+        rule.limit = 40
+        try! p.reassess(rule: rule, selected: Set(p.tasks.map(\.id)), reason: "RTT ≤ 40 ms", at: start.addingTimeInterval(1800))
+        let id = p.tasks[1].id
+        try! p.beginRetest([id], reason: "A-03 · Patch 02", at: start.addingTimeInterval(3600))
+        try! p.record(.init(status: .pass, rule: rule, value: 18, time: start.addingTimeInterval(3700)), for: id)
+        try! p.finalize()
+        return p
     }
 
     // MARK: 情景
@@ -1169,6 +1213,25 @@ import SwiftUI
                 NotificationCenter.default.post(name: inspectionMissing, object: nil)
             },
             Scenario(id: "36c-project-narrow", title: "巡檢窄視窗", expect: "可捲動檢視檢測項目。") {
+                mainWindow()?.setContentSize(NSSize(width: 1000, height: 600))
+            },
+            Scenario(id: "37a-revisions", title: "驗收版本", expect: "3 → 1 → 0") {
+                mainWindow()?.setContentSize(NSSize(width: 1300, height: 800))
+                let p = revisionDemo(model.site)
+                model.inspections.add(p)
+                let input = ReportInput(site: model.site, snapshots: [], evidence: [], history: .init(), inspection: p)
+                let report = AcceptanceReport(input, p.draft)
+                precondition(report.attachments.count == 1 && report.overall == .pass)
+                saveDemoReport(report, name: "revision")
+                selection.wrappedValue = .inspections
+                try? await Task.sleep(for: .milliseconds(320))
+                NotificationCenter.default.post(name: reviewVersions, object: nil)
+            },
+            Scenario(id: "37b-photos", title: "現場照片", expect: "附件選擇") {
+                NotificationCenter.default.post(name: reviewPhotos, object: nil)
+            },
+            Scenario(id: "37c-revision-narrow", title: "驗收版本", expect: "R3") {
+                NotificationCenter.default.post(name: reviewPhotos, object: nil)
                 mainWindow()?.setContentSize(NSSize(width: 1000, height: 600))
             },
             Scenario(id: "26a-sites", title: "案場工作區：多個符合",
