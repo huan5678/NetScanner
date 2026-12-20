@@ -9,6 +9,7 @@ import SwiftUI
     static let snapshotFolder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     static let showHistory = Notification.Name("QAShowSnapshotHistory")
     static var sidebarChanges = 0
+    static let inspectionMissing = Notification.Name("QAInspectionMissing")
     static let showWindow = Notification.Name("QAWindow")
     static let reviewReport = Notification.Name("QAReviewReport")
     static let openSites = Notification.Name("QAOpenSites")
@@ -175,6 +176,31 @@ import SwiftUI
         let plc = model.hosts[IPv4.parse("192.168.1.21")!]!
         selection.wrappedValue = hostPage ? .host(plc.favoriteKey) : .all
         if editing { model.editDevice(plc) }
+    }
+
+    private static func saveDemoReport(_ report: AcceptanceReport, name: String) {
+        let env = ProcessInfo.processInfo.environment
+        guard let folder = env["NETSCAN_QA_DIR"] else { return }
+        let file = (env["NETSCAN_QA_PREFIX"] ?? "") + name + ".pdf"
+        let data = try! ReportPDF.render(report, logo: nil)
+        try! data.write(to: URL(fileURLWithPath: folder).appendingPathComponent(file))
+    }
+
+    private static func inspectionDemo(_ site: Site) -> InspectionProject {
+        var project = InspectionProject(siteID: site.id, name: "Line 1 · QA", client: "Field Demo")
+        let names = ["Gateway", "Core SW", "PLC-A", "Meter", "Control", "Chiller", "PLC-B"]
+        for (i, name) in names.enumerated() {
+            let device = InspectionDevice(name: name, ip: "192.0.2.\(i+1)", checks: Set(InspectionKind.allCases), rule: .init())
+            project.devices.append(device)
+            for (j, task) in device.tasks.enumerated() {
+                let n = i*4+j
+                if n >= 26 { continue }
+                let status: InspectionStatus = [9,16].contains(n) ? .fail : [14,21,22].contains(n) ? .missing : .pass
+                try! project.record(.init(status: status, rule: task.rule,
+                                          value: task.kind == .latency ? (n == 16 ? 83 : 5) : nil), for: task.id)
+            }
+        }
+        return project
     }
 
     // MARK: 情景
@@ -1128,6 +1154,22 @@ import SwiftUI
                 let host = model.hosts[IPv4.parse("192.168.1.21")!]!
                 let mb = model.session(for: host.favoriteKey).modbus
                 mb.cursor = mb.trend?.events.first?.start
+            },
+            Scenario(id: "36a-project", title: "巡檢專案", expect: "28 項，21 通過、2 未通過、3 缺資料及 2 未執行。") {
+                mainWindow()?.setContentSize(NSSize(width: 1320, height: 820))
+                let project = inspectionDemo(model.site)
+                model.inspections.add(project)
+                let input = ReportInput(site: model.site, snapshots: [], evidence: [], history: .init(), inspection: project)
+                let report = AcceptanceReport(input, project.draft)
+                precondition(report.checks.count == 28 && report.count(.pass) == 21 && report.count(.missing) == 5)
+                saveDemoReport(report, name: "inspection")
+                selection.wrappedValue = .inspections
+            },
+            Scenario(id: "36b-missing", title: "漏測", expect: "待辦篩選保留 7 項。") {
+                NotificationCenter.default.post(name: inspectionMissing, object: nil)
+            },
+            Scenario(id: "36c-project-narrow", title: "巡檢窄視窗", expect: "可捲動檢視檢測項目。") {
+                mainWindow()?.setContentSize(NSSize(width: 1000, height: 600))
             },
             Scenario(id: "26a-sites", title: "案場工作區：多個符合",
                      expect: "工具列顯示台中一廠，兩組設定檔符合相同網段，未自動切換。") {

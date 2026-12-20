@@ -26,6 +26,7 @@ struct SaveEvidenceButton: View {
 struct AcceptanceView: View {
     let model: AppModel
     let quality: QualityModel
+    var inspection: InspectionProject? = nil
     @State private var input: ReportInput?
     @State private var draft = ReportDraft()
     @State private var tab = 0
@@ -41,7 +42,7 @@ struct AcceptanceView: View {
     @State private var refresh = UUID()
     private var valid: Bool {
         !draft.project.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
-        (!draft.sections.subtracting([.issues]).isEmpty || !draft.manual.isEmpty) &&
+        (inspection != nil || !draft.sections.subtracting([.issues]).isEmpty || !draft.manual.isEmpty) &&
         (!draft.sections.contains(.quality) || draft.validWindow) && draft.lower.isFinite && draft.upper.isFinite &&
         draft.lower <= draft.upper && draft.minDevices >= 0 && draft.maxErrors >= 0 && draft.maxMissing >= 0
     }
@@ -98,14 +99,18 @@ struct AcceptanceView: View {
             do {
                 let snapshots = try await model.archive.load()
                 let loaded = try ReportInput(site: model.site, snapshots: snapshots,
-                                             evidence: model.evidence.load(), history: quality.history)
-                draft = model.reportDraft ?? loaded.initial()
+                                             evidence: model.evidence.load(), history: quality.history, inspection: inspection)
+                draft = inspection?.draft ?? model.reportDraft ?? loaded.initial()
                 input = loaded
                 refresh = UUID()
             } catch { self.error = error.localizedDescription }
         }
         .onChange(of: draft) {
-            model.reportDraft = draft
+            if let inspection {
+                if model.inspections.current?.id == inspection.id {
+                    model.inspections.edit { $0.draft = draft }
+                }
+            } else { model.reportDraft = draft }
             refresh = UUID()
         }
         .task(id: refresh) {
@@ -148,6 +153,10 @@ struct AcceptanceView: View {
     }
 
     @ViewBuilder private func content(_ input: ReportInput) -> some View {
+        if let work = input.inspection {
+            Label(work.name, systemImage: "checklist").font(.headline)
+            Text(verbatim: work.client + " · v\(work.conditionVersion) · \(work.tasks.count)").foregroundStyle(.secondary)
+        }
         Text("報告資訊").font(.headline)
         TextField("專案名稱", text: $draft.project).formRow("專案名稱")
         TextField("檢測人員", text: $draft.engineer).formRow("檢測人員")

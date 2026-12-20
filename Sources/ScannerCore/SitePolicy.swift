@@ -86,6 +86,7 @@ public final class DeviceGate: @unchecked Sendable {
         _ = revision
         return !retired && gate.ticket != nil
     }
+    public var siteID: String { site.id }
     public var online: Bool { !retired && mode != .offline }
     private var retired = false
     private let site: Site
