@@ -31,6 +31,7 @@ struct QualityMenuLabel: View {
     @Bindable var model: QualityModel
     var body: some View {
         HStack {
+            if !model.schedule.active.isEmpty { Image(systemName: "calendar.badge.clock") }
             Image(systemName: model.paused ? "pause.circle" : model.problemCount > 0 ? "exclamationmark.triangle" : "waveform.path.ecg")
             if !model.paused && model.problemCount > 0 { Text(String(model.problemCount)) }
         }
@@ -84,6 +85,7 @@ struct QualityMenu: View {
                                 Text(verbatim: "." + String(ip & 255)).font(Theme.mono(12)).foregroundStyle(.secondary)
                                 Text(verbatim: model.names[ip] ?? IPv4.string(ip)).lineLimit(1)
                                 Spacer()
+                                if let mode = model.schedule.active[ip] { Text(mode.title).font(.caption).foregroundStyle(Theme.accent) }
                                 Text(qualityText(model.status(ip))).foregroundStyle(qualityColor(model.status(ip)))
                             }.padding(.vertical, 5).contentShape(Rectangle())
                         }.buttonStyle(.plain).help(IPv4.string(ip))
@@ -261,6 +263,7 @@ struct QualityTimeline: View {
                 ForEach([QualityHistory.State.ok, .warn, .down], id: \.self) { state in
                     Text(qualityText(state)).foregroundStyle(barColor(state)).font(.caption.bold())
                 }
+                if !model.schedule.windows.isEmpty { Text("維護時段").font(.caption).foregroundStyle(.blue) }
                 Text("╱ 未監測").foregroundStyle(.secondary).font(.caption)
             }
             Divider()
@@ -284,6 +287,9 @@ struct QualityTimeline: View {
                             Text(verbatim: name(ip)).lineLimit(1)
                         }.frame(width: 164, alignment: .leading)
                         band(ip)
+                        if let mode = model.schedule.active[ip] {
+                            Image(systemName: mode == .mute ? "bell.slash" : "pause.circle").help(mode.title)
+                        }
                         Text(qualityText(model.status(ip))).foregroundStyle(qualityColor(model.status(ip)))
                             .frame(width: 70, alignment: .trailing)
                     }.padding(8).background(ip == selected ? Color.secondary.opacity(0.18) : .clear, in: RoundedRectangle(cornerRadius: 5))
@@ -321,6 +327,13 @@ struct QualityTimeline: View {
                 let right = x(span.end, size.width)
                 guard right > left else { continue }
                 context.fill(Path(CGRect(x: left, y: 0, width: max(1,right-left), height: 16)), with: .color(barColor(span.state)))
+            }
+            for w in model.schedule.windows where w.targets.contains(ip) && w.start < range.end && w.until > range.start {
+                let left = x(max(w.start,range.start),size.width)
+                let right = x(min(w.until,range.end),size.width)
+                if right > left {
+                    context.fill(Path(CGRect(x: left, y: 0, width: right-left, height: 3)), with: .color(.blue))
+                }
             }
             for route in model.history.routes where range.contains(route.time) {
                 let pos = x(route.time, size.width)

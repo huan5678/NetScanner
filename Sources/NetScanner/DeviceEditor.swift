@@ -41,6 +41,12 @@ struct DeviceEditor: View {
                     .font(Theme.mono(12)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                     .textSelection(.enabled)
             }
+            HStack {
+                field("設備類型") {
+                    TextField("設備類型", text: Binding(get: { draft.details.category ?? "" }, set: { draft.details.category = $0 }))
+                }
+                Toggle("重要設備", isOn: Binding(get: { draft.details.important == true }, set: { draft.details.important = $0 }))
+            }
             if compact {
                 HStack(spacing: 12) { alias; location }
                 HStack(spacing: 12) { asset; url }

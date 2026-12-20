@@ -72,6 +72,12 @@ A unique MAC at a different IP counts as a move. A different MAC at the same IP 
 
 Snapshots are local files in the app’s Application Support folder. They include device names, aliases, addresses, vendors and observed port numbers. They exclude notes, management URLs, service banners and credentials. Treat exports as private inventory data.
 
+### Plan maintenance for a group
+
+Set device type and importance in the device editor. In **Smart groups**, combine tags, location, type, importance, missing asset IDs, issues in the last 24 hours and the active project's inspection status. All selected filters must match. Review the address list before confirming maintenance. Later group changes leave that list intact.
+
+**Mute alerts** keeps sampling and recording events. **Pause monitoring** stops Connection Quality sampling for those addresses and leaves a gap. Pauses take priority during overlapping windows. After the last window ends, fresh observations determine which devices are still down and eligible for a grouped reminder.
+
 ### Find out which devices went offline together
 
 Add the gateway, switch, and devices you want to track to **Favorites**, then open **Connection Quality**. Compare the timeline strips to see whether packet loss occurred at the same time. Select a host to inspect latency, jitter, and packet loss.

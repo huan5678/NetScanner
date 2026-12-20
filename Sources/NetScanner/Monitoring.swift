@@ -36,7 +36,7 @@ import UserNotifications
     var previewMenu = false
     #endif
     var duration = 3600
-    var history: QualityHistory
+    var history = QualityHistory()
     var denied = false
     var error = ""
     var alerts: Set<UInt32> {
@@ -58,6 +58,10 @@ import UserNotifications
     private var currentRound: [UInt32:Date] = [:]
     private var lastSave = Date()
     private let file: URL
+    private let scheduleFile: SiteFile<MaintenanceSchedule>
+    private var scheduleBlocked = false
+    private(set) var schedule = MaintenanceSchedule()
+    var effectiveTargets: [UInt32] { schedule.monitored(targets) }
     @ObservationIgnored private var monitor: PingMonitor?
     @ObservationIgnored private var notice: Task<Void,Never>?
     @ObservationIgnored private var clock: Task<Void,Never>?
@@ -76,6 +80,9 @@ import UserNotifications
         #endif
         let url = base.appendingPathComponent("Quality").appendingPathComponent(site.id + ".json")
         file = url
+        scheduleFile = SiteFile(base: base, siteID: site.id, name: "maintenance")
+        do { schedule = try scheduleFile.load() ?? MaintenanceSchedule() }
+        catch { self.error = error.localizedDescription; scheduleBlocked = true }
         let loaded = Self.disk.sync { () -> QualityHistory? in
             return try? QualityHistory.load(from: url)
         }
@@ -90,6 +97,42 @@ import UserNotifications
             error = String(localized: "無法讀取監測歷史")
             unreadable = true
         }
+        if !schedule.windows.isEmpty { startClock() }
+    }
+
+    func configure(_ change: (inout MaintenanceSchedule) throws -> Void) {
+        guard !retired, !scheduleBlocked else { return }
+        var next = schedule
+        do {
+            try change(&next)
+            try scheduleFile.save(next)
+            schedule = next
+            updateMaintenance(at: Date())
+        } catch { self.error = error.localizedDescription }
+    }
+
+    private func persistMaintenance() {
+        guard !scheduleBlocked else { return }
+        do { try scheduleFile.save(schedule) } catch { self.error = error.localizedDescription }
+    }
+
+    func updateMaintenance(at time: Date) {
+        guard !retired else { return }
+        var next = schedule
+        let changed = next.advance(to: time, enabled: alerts)
+        guard !changed.isEmpty else { return }
+        for ip in changed where targets.contains(ip) {
+            if next.active[ip] == .pause || schedule.active[ip] == .pause {
+                let stopping = next.active[ip] == .pause
+                history.interrupt(stopping ? String(localized: "暫停監測") : String(localized: "恢復監測"),
+                                  at: time, ip: ip, gap: stopping ? .pause : .unsampled)
+                currentRound[ip] = nil
+            }
+        }
+        schedule = next
+        monitor?.set(targets: effectiveTargets)
+        persistMaintenance()
+        flush()
     }
 
     func loadDemo(_ data: [UInt32: [PingSample]], now: Date) {
@@ -118,11 +161,13 @@ import UserNotifications
     func remove(_ ip: UInt32) {
         targets.removeAll { $0 == ip }
         alerts.remove(ip)
+        schedule.forget(ip)
+        persistMaintenance()
         samples[ip] = nil
         currentRound[ip] = nil
         history.interrupt(String(localized: "停止監測這台"), at: Date(), ip: ip)
         if selected == ip { selected = nil }
-        monitor?.set(targets: targets)
+        monitor?.set(targets: effectiveTargets)
         if targets.isEmpty { halt() }
         flush()
     }
@@ -179,19 +224,27 @@ import UserNotifications
 
     var online: Bool { site.id == SiteCatalog.shared.currentID && SiteCatalog.shared.policy.online }
 
-    private func start() {
+    func startClock() {
         guard !retired, !frozen else { return }
-        guard online else { paused = true; return }
+        now = Date()
+        updateMaintenance(at: now)
         if clock == nil {
             clock = Task { [weak self] in
                 while !Task.isCancelled {
                     do { try await Task.sleep(for: .seconds(1)) } catch { return }
                     guard let self else { return }
                     now = Date()
+                    updateMaintenance(at: now)
                     if now.timeIntervalSince(lastSave) >= 3600 { flush() }
                 }
             }
         }
+    }
+
+    private func start() {
+        guard !retired, !frozen else { return }
+        guard online else { paused = true; return }
+        startClock()
         guard !targets.isEmpty, !paused, !sleeping else { return }
         if monitor == nil {
             let ticket = generation
@@ -203,7 +256,7 @@ import UserNotifications
             }
             if !lastRoute.isEmpty { history.route(lastRoute, at: Date()) }
         }
-        monitor?.set(targets: targets)
+        monitor?.set(targets: effectiveTargets)
         monitor?.start()
     }
 
@@ -215,7 +268,8 @@ import UserNotifications
     }
 
     func record(_ ip: UInt32, _ s: PingSample) {
-        guard !paused, !sleeping, !retired, targets.contains(ip) else { return }
+        guard !paused, !sleeping, !retired, targets.contains(ip), schedule.mode(ip, at: s.t) != .pause,
+              schedule.active[ip] != .pause else { return }
         let interval = s.interval ?? self.interval
         if let last = samples[ip]?.last {
             guard s.t > last.t else { return }
@@ -229,7 +283,10 @@ import UserNotifications
         now = max(now, s.t)
         let state = stateForSamples(ip)
         let entered = history.record(ip, sample: s, state: state, interval: interval)
-        if entered { enqueue(ip) }
+        let waiting = schedule.waiting(ip)
+        let reminder = waiting && schedule.reminder(ip, sample: s, down: state == .down, enabled: alerts)
+        if waiting && !schedule.waiting(ip) { persistMaintenance() }
+        if entered || reminder { enqueue(ip) }
         if entered || now.timeIntervalSince(lastSave) >= 20 { flush() }
     }
 
@@ -249,7 +306,7 @@ import UserNotifications
     }
 
     func status(_ ip: UInt32) -> QualityHistory.State? {
-        guard !paused, !sleeping, frozen || currentRound[ip] != nil, let t = samples[ip]?.last?.t,
+        guard schedule.active[ip] != .pause, !paused, !sleeping, frozen || currentRound[ip] != nil, let t = samples[ip]?.last?.t,
               now.timeIntervalSince(t) <= interval + 3 else { return nil }
         return stateForSamples(ip)
     }
@@ -277,12 +334,14 @@ import UserNotifications
 
     private func enqueue(_ ip: UInt32) {
         #if !QA
-        guard batch.add(ip, enabled: alerts) else { return }
+        guard schedule.mode(ip, at: Date()) == nil, batch.add(ip, enabled: alerts) else { return }
         let ticket = generation
         notice = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(QualityHistory.groupWindow)) } catch { return }
             guard let self, ticket == generation, site.id == SiteCatalog.shared.currentID else { return }
-            let group = batch.drain(enabled: alerts)
+            let group = batch.drain(enabled: alerts).filter {
+                self.schedule.mode($0, at: Date()) == nil && self.status($0) == .down
+            }
             guard !group.isEmpty, !denied, Bundle.main.bundleIdentifier != nil else { return }
             let content = UNMutableNotificationContent()
             content.title = SiteCatalog.shared.current.name + " · " + String(localized: "\(group.count) 台失聯")

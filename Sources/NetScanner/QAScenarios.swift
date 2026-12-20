@@ -9,6 +9,7 @@ import SwiftUI
     static let snapshotFolder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     static let showHistory = Notification.Name("QAShowSnapshotHistory")
     static var sidebarChanges = 0
+    static let maintenancePreview = Notification.Name("QAMaintenancePreview")
     static let previewReplay = Notification.Name("QAReplay")
     static let previewManifest = Notification.Name("QAManifest")
     static var replayFixture: ReplayInput?
@@ -1272,6 +1273,38 @@ import SwiftUI
                 NotificationCenter.default.post(name: previewManifest, object: nil)
                 try? await Task.sleep(for: .milliseconds(300))
                 mainWindow()?.setContentSize(NSSize(width: 1000, height: 600))
+            },
+            Scenario(id: "39a-groups", title: "智慧群組", expect: "維護靜音／暫停監測") {
+                deviceDemo(model, selection: selection, size: NSSize(width: 1260, height: 800), editing: false)
+                let now = Date()
+                quality.loadDemo(demoSamples(), now: now)
+                let a = IPv4.parse("192.168.1.21")!, b = IPv4.parse("192.168.1.22")!, c = IPv4.parse("192.168.1.23")!
+                quality.configure { schedule in
+                    var one = SmartGroup()
+                    one.name = "Line 1"
+                    one.location = "2F"
+                    var two = SmartGroup()
+                    two.name = "Room A"
+                    two.location = "機房 A"
+                    schedule.groups = [one,two]
+                    try schedule.add(.init(targets: [a,b,c], start: now.addingTimeInterval(-300), end: now.addingTimeInterval(900), mode: .mute, reason: "Line 1 · A"))
+                    try schedule.add(.init(targets: [b], start: now.addingTimeInterval(-120), end: now.addingTimeInterval(300), mode: .pause, reason: "Panel B"))
+                }
+                precondition(quality.schedule.active[b] == .pause && quality.status(b) == nil)
+                selection.wrappedValue = .groups
+            },
+            Scenario(id: "39b-windows", title: "維護時段", expect: "確認設備範圍") {
+                NotificationCenter.default.post(name: maintenancePreview, object: nil)
+            },
+            Scenario(id: "39c-groups-narrow", title: "智慧群組", expect: "窄視窗") {
+                NotificationCenter.default.post(name: maintenancePreview, object: nil)
+                try? await Task.sleep(for: .milliseconds(280))
+                mainWindow()?.setContentSize(NSSize(width: 1000, height: 600))
+            },
+            Scenario(id: "39d-menu", title: "維護時段", expect: "選單列") {
+                selection.wrappedValue = .quality
+                try? await Task.sleep(for: .milliseconds(280))
+                quality.previewMenu = true
             },
             Scenario(id: "26a-sites", title: "案場工作區：多個符合",
                      expect: "工具列顯示台中一廠，兩組設定檔符合相同網段，未自動切換。") {
