@@ -247,6 +247,10 @@ struct InspectionView: View {
             Divider()
             Text(task.kind.title).font(.headline)
             Text(task.rule.text(task.kind))
+            if let previous = task.carriedStatus {
+                Label(String(localized:"前次結果") + " · " + previous.title,systemImage:"arrow.uturn.backward")
+                    .foregroundStyle(Theme.accent)
+            }
             Label(task.status.title, systemImage: task.status.symbol).foregroundStyle(task.status.color)
             if !project.allows(task.id) {
                 Text("已凍結").font(.caption).foregroundStyle(.secondary)

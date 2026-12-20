@@ -16,6 +16,7 @@ import SwiftUI
     static let alertCommand = Notification.Name("AlertCommand")
     static let wifiMode = Notification.Name("WiFiMode")
     static let caseDemo = Notification.Name("CaseDemo")
+    static let routineMode = Notification.Name("RoutineMode")
     static let clockSelection = Notification.Name("ClockSelection")
     static let showLabels = Notification.Name("ShowLabels")
     static let dualHistory = Notification.Name("QADualHistory")
@@ -109,6 +110,10 @@ import SwiftUI
             var entry = ["id": prefix + sc.id, "title": sc.title, "expect": sc.expect, "image": file]
             if let d = defaultButtonTitle(), !d.isEmpty { entry["auto"] = "對話框的預設按鈕（Return）：\(d)" }
             manifest.append(entry)
+            if sc.id == "54b-template" || sc.id == "54d-compare" {
+                NotificationCenter.default.post(name:routineMode,object:sc.id == "54b-template" ? "editor" : "compare")
+                try? await Task.sleep(for:.milliseconds(420))
+            }
             if sc.id == "51d-rules" {
                 NotificationCenter.default.post(name:alertCommand,object:"close")
                 try? await Task.sleep(for:.milliseconds(400))
@@ -1804,6 +1809,31 @@ import SwiftUI
             Scenario(id:"53d-pdf",title:"故障回溯",expect:"輸出排除設備名稱與自由註記") {
                 mainWindow()?.setContentSize(NSSize(width:1220,height:840))
                 NotificationCenter.default.post(name:caseDemo,object:nil)
+            },
+            Scenario(id:"54a-routines",title:"定期巡檢",expect:"每週待辦與逾期") {
+                mainWindow()?.setContentSize(NSSize(width:1280,height:810))
+                let current = inspectionDemo(model.site)
+                model.inspections.add(current)
+                precondition(model.inspections.plan { planner in
+                    var draft = planner.templates[0]
+                    draft.rule.limit = 25
+                    try planner.save(draft)
+                    let plan = try RoutineSchedule(name:"PLC · A",template:planner.templates.last!,from:current,
+                        start:Date().addingTimeInterval(-22*86400),interval:.weekly)
+                    try planner.schedule(plan,siteID:model.site.id)
+                    planner.catchUp(at:Date())
+                })
+                precondition(model.inspections.routines.tickets.count == 4)
+                selection.wrappedValue = .routines
+            },
+            Scenario(id:"54b-template",title:"範本與排程",expect:"版本化範本") {
+                NotificationCenter.default.post(name:routineMode,object:"editor")
+            },
+            Scenario(id:"54c-narrow",title:"定期巡檢",expect:"窄視窗") {
+                mainWindow()?.setContentSize(NSSize(width:1000,height:600))
+            },
+            Scenario(id:"54d-compare",title:"前後比對",expect:"不複製通過結果") {
+                NotificationCenter.default.post(name:routineMode,object:"compare")
             },
             Scenario(id: "26a-sites", title: "案場工作區：多個符合",
                      expect: "工具列顯示台中一廠，兩組設定檔符合相同網段，未自動切換。") {

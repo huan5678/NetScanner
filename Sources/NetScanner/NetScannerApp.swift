@@ -95,6 +95,7 @@ enum SidebarItem: Hashable {
     case groups
     case assets
     case overview
+    case routines
     case incidents
     case wifi
     case alertCenter
@@ -584,6 +585,16 @@ struct ContentView: View {
             if model.portFocus != nil { search = ""; selection = .topology }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in model.wifi.stop() }
+        .task(id:model.site.id) {
+            let owner = model
+            while !Task.isCancelled && !owner.retired {
+                owner.inspections.catchUp()
+                do { try await Task.sleep(for:.seconds(60)) } catch { return }
+            }
+        }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for:NSWorkspace.didWakeNotification)) { _ in
+            model.inspections.catchUp()
+        }
         .onChange(of: model.policy.revision) { model.policyChanged() }
         .onChange(of: catalog.current.profile) { routes.profile = catalog.current.profile }
         .onChange(of: catalog.currentID) {
@@ -666,6 +677,7 @@ struct ContentView: View {
         }
         case .wifi: WiFiView(model: model, quality: quality, search: search)
         case .incidents: IncidentView(model: model, quality: quality, search: search)
+        case .routines: RoutineView(model: model, book: model.inspections, search: search, selection: $selection)
         case .overview: DeviceOverviewView(model: model, quality: quality, search: search, selection: $selection)
         case .assets: AssetView(model: model, search: search) { id in
             model.overviewID = id
