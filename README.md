@@ -35,6 +35,12 @@ Only use NetScanner on networks you own or have permission to maintain. To chang
 
 ## Field workflows
 
+### Label assets and find them again
+
+Open **Asset labels**, select up to 120 confirmed devices and choose **Issue labels**. Check the printed name and number, sheet dimensions in millimetres and optional logo. Print at actual size, export the full PDF or save one page as PNG. Select **Single label** for an individual image.
+
+The QR code carries a random reference. Use a keyboard-style USB scanner and Return, or load an image containing one code. Lookup uses this Mac’s current site. A change of IP keeps the code valid. Revoking it permanently disables the old label. Issue a new one to replace it.
+
 ### Check a device before visiting the site
 
 Choose **Device overview** (⌥⌘D) or open the selected device from **Assets**. Compare recent Ping, SNMP and Modbus readings with their timestamps, see the upstream port and inspect project revisions or photos. This page uses existing observations only. Confirm ambiguous device links in Assets first. When two devices share an address, IP-only observations are withheld.
