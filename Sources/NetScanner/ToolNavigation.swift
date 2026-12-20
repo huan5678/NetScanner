@@ -29,7 +29,8 @@ struct ToolSection: Identifiable {
             .init(.dual, String(localized: "雙協定設備"), "network"),
             .init(.ipam, String(localized: "位址規劃"), "square.grid.3x3"),
             .init(.topology, String(localized: "網路拓樸"), "point.3.connected.trianglepath.dotted"),
-            .init(.groups, String(localized: "智慧群組"), "calendar.badge.clock")
+            .init(.groups, String(localized: "智慧群組"), "calendar.badge.clock"),
+            .init(.labels, String(localized: "資產標籤"), "qrcode")
         ]),
         ToolSection(id: "monitoring", title: String(localized: "監測與診斷"), tools: [
             .init(.quality, String(localized: "連線品質"), "waveform.path.ecg"),

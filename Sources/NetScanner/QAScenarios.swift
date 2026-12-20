@@ -9,6 +9,7 @@ import SwiftUI
     static let snapshotFolder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     static let showHistory = Notification.Name("QAShowSnapshotHistory")
     static var sidebarChanges = 0
+    static let showLabels = Notification.Name("ShowLabels")
     static let dualHistory = Notification.Name("QADualHistory")
     static let dualPDF = Notification.Name("QADualPDF")
     static let showTopologyChanges = Notification.Name("TopologyChanges")
@@ -1612,6 +1613,38 @@ import SwiftUI
                 UserDefaults.standard.set("overview,inspections",forKey:"workspace.pinned")
                 UserDefaults.standard.set("local,projects",forKey:"workspace.collapsed")
                 mainWindow()?.setContentSize(NSSize(width:1220,height:760))
+            },
+            Scenario(id: "46a-labels", title: "資產標籤", expect: "預覽 QR 與批次列印") {
+                mainWindow()?.setContentSize(NSSize(width:1240,height:820))
+                if !model.assets.ledger.links.contains(where: { $0.evidence.sourceID == "fixture-0" }) { await topologyDemo(model) }
+                let devices = model.assets.ledger.assets.filter { !$0.candidate }.prefix(6).map(\.id)
+                let book = model.labels
+                precondition(book.change { try $0.record(.issue,devices:devices) })
+                let token = book.value.code(for:devices[0])!
+                let entry = LabelPDF.Entry(id:devices[0],title:"QA-01",subtitle:"Demo",payload:token)
+                let data = try! LabelPDF.render([entry],sheet:LabelSheet(widthMM:62,heightMM:30,single:true)!,logo:nil)
+                let png = try! LabelPDF.png(data,page:0)
+                let result = try! AssetQR.read(png)
+                precondition(result == token && book.value.resolve(result,in:model.assets.ledger.assets) == devices[0])
+                let double = try! LabelPDF.render([entry,entry],sheet:LabelSheet(widthMM:62,heightMM:30,single:false)!,logo:nil)
+                let two = try! LabelPDF.png(double,page:0)
+                precondition((try? AssetQR.read(two)) == nil)
+                selection.wrappedValue = .labels
+                try? await Task.sleep(for:.milliseconds(350))
+                NotificationCenter.default.post(name:showLabels,object:nil)
+            },
+            Scenario(id:"46b-lookup",title:"回查",expect:"開啟總覽") {
+                let id = model.labels.value.events[0].devices[0]
+                NotificationCenter.default.post(name:showLabels,object:model.labels.value.code(for:id))
+                precondition(selection.wrappedValue == .overview && model.overviewID == id)
+            },
+            Scenario(id:"46c-narrow",title:"資產標籤",expect:"窄視窗與無效標籤") {
+                selection.wrappedValue = .labels
+                mainWindow()?.setContentSize(NSSize(width:1000,height:600))
+                try? await Task.sleep(for:.milliseconds(350))
+                NotificationCenter.default.post(name:showLabels,object:nil)
+                NotificationCenter.default.post(name:showLabels,object:"invalid")
+                precondition(selection.wrappedValue == .labels)
             },
             Scenario(id: "26a-sites", title: "案場工作區：多個符合",
                      expect: "工具列顯示台中一廠，兩組設定檔符合相同網段，未自動切換。") {
