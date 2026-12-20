@@ -136,6 +136,12 @@ Open **Inspections**, create a project and add devices or import the [example CS
 
 Click a count to filter the matrix. **Open items** includes failures, missing evidence and checks not yet run. Cancel and resume without repeating completed work. A duplicate starts without results or permissions. Open the acceptance report from the project to keep its draft, evidence IDs and criteria together.
 
+### Replay a local engineering archive
+
+In **Offline replay**, choose devices, data sources and a time window. Select snapshots, revisions of the current project and photos individually. Engineering archives include device addresses, names and route text. Redacted copies use device numbers. Photos for a client must be approved in the project and selected again at export. Review units and visible photo content before sharing.
+
+Open a local `.nscan` file to scrub the timeline, play observations and inspect source timestamps and sampling intervals. Gaps remain blank. The viewer does not connect to equipment or restore a site. Limits per file are 64 MB, 120,000 records and 24 MB of photos. The SHA-256 checksum detects corruption. It provides neither encryption nor sender authentication.
+
 ### Compare revisions and review site photos
 
 Open **Revisions** in an inspection project. Freeze R1 to preserve checks, criteria, measurement IDs and selected photos. **Reassess** applies a new latency limit or service condition to existing evidence without contacting equipment. A field retest requires fresh measurements or manual results for every selected item. Select a cell to compare measurement and decision times.

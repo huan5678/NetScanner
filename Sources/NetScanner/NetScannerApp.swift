@@ -91,6 +91,7 @@ enum InputField { case range, ports }
 
 enum SidebarItem: Hashable {
     case all, favorites, snapshots, local, routes, quality, diagnostics, report, inspections
+    case replay
     case host(String)   // 主機的 favoriteKey
 }
 
@@ -136,6 +137,20 @@ enum SidebarItem: Hashable {
         portsText = UserDefaults.standard.string(forKey: site.key("scanPorts")) ?? ""
         favorites = Favorites.load(site)
         known = KnownDevices(keys: Set(UserDefaults.standard.stringArray(forKey: site.key("knownDevices")) ?? []))
+    }
+
+    func replayInput() async throws -> ReplayInput {
+        let snapshots = try await archive.load()
+        guard !retired else { throw CancellationError() }
+        let list = hosts.merging(Dictionary(favorites.values.map { ($0.ipValue, $0) }, uniquingKeysWith: { first,_ in first })) { live,_ in live }
+        let trends: [(ModbusTrend, [Int: ModbusLabel])] = sessions.values.compactMap { session in
+            guard let trend = session.modbus.trend, let origin = trend.source,
+                  origin.siteID == site.id, origin.hostKey == session.modbus.labelHost else { return nil }
+            return (trend, session.modbus.labels)
+        }
+        return ReplayInput(site: site, devices: list.values.map { SnapshotHost($0, alias: devices[$0].alias) },
+                           snapshots: snapshots, history: Monitoring.shared.quality.history, evidence: try evidence.load(),
+                           project: inspections.current, trends: trends)
     }
 
     func policyChanged() {
@@ -566,6 +581,7 @@ struct ContentView: View {
         case .favorites: FavoritesView(model: model, search: search) { selection = .host($0) }
         case .local: LocalConnectionsView(model: local, search: search, refreshToken: localRefresh)
         case .routes: RoutesView(model: routes, search: search, refreshToken: localRefresh)
+        case .replay: ReplayView(model: model, search: search)
         case .inspections: InspectionView(model: model, search: search, book: model.inspections)
         case .report: AcceptanceView(model: model, quality: quality)
         case .diagnostics: DiagnosticsView(model: model.diagnostics, site: model.site, search: search, archive: model.evidence)
@@ -613,7 +629,7 @@ struct ContentView: View {
             hostBusy: session?.busy ?? false,
             decoding: session?.modbus.preview != nil,
             editingDevice: host.map { model.deviceDraft?.matches($0) == true } ?? false,
-            hasHosts: !model.hosts.isEmpty && page != .snapshots && page != .report && page != .inspections,
+            hasHosts: !model.hosts.isEmpty && page != .snapshots && page != .report && page != .inspections && page != .replay,
             hasFavorites: !model.favorites.isEmpty,
             isFavorite: host.map { model.favoriteKey(for: $0) != nil } ?? false,
             scan: { selection = .all; model.startScan() },
@@ -697,6 +713,7 @@ struct ContentView: View {
         case .favorites: String(localized: "我的最愛")
         case .local: String(localized: "本機連線")
         case .routes: String(localized: "本機路由")
+        case .replay: String(localized: "離線重播")
         case .inspections: String(localized: "巡檢專案")
         case .report: String(localized: "工程驗收")
         case .diagnostics: String(localized: "網路診斷")
@@ -711,6 +728,7 @@ struct ContentView: View {
             model.hosts.isEmpty ? (model.scanTask == nil ? String(localized: "尚未掃描") : model.status)
                 : String(localized: "\(model.hosts.count) 台 · \(model.openPortCount) 個開放 port")
         case .favorites: String(localized: "\(model.favorites.count) 台 · 依 MAC 記住")
+        case .replay: catalog.current.name
         case .snapshots, .diagnostics, .report, .inspections: catalog.current.name
         case .local, .routes: ""
         case .quality: quality.paused ? String(localized: "已暫停") : String(localized: "\(quality.targets.count) 台 · 每 \(Int(quality.interval)) 秒")
@@ -752,6 +770,7 @@ struct SidebarView: View {
                     Label("網路診斷", systemImage: "point.3.connected.trianglepath.dotted")
                         .tag(SidebarItem.diagnostics)
                     Label("巡檢專案", systemImage: "checklist").tag(SidebarItem.inspections)
+                    Label("離線重播", systemImage: "archivebox").tag(SidebarItem.replay)
                     Label("工程驗收", systemImage: "doc.text.magnifyingglass")
                         .tag(SidebarItem.report)
                 }

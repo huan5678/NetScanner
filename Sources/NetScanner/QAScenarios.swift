@@ -9,6 +9,9 @@ import SwiftUI
     static let snapshotFolder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     static let showHistory = Notification.Name("QAShowSnapshotHistory")
     static var sidebarChanges = 0
+    static let previewReplay = Notification.Name("QAReplay")
+    static let previewManifest = Notification.Name("QAManifest")
+    static var replayFixture: ReplayInput?
     static let reviewVersions = Notification.Name("QAReviewVersions")
     static let reviewPhotos = Notification.Name("QAReviewPhotos")
     static let inspectionMissing = Notification.Name("QAInspectionMissing")
@@ -1232,6 +1235,42 @@ import SwiftUI
             },
             Scenario(id: "37c-revision-narrow", title: "驗收版本", expect: "R3") {
                 NotificationCenter.default.post(name: reviewPhotos, object: nil)
+                mainWindow()?.setContentSize(NSSize(width: 1000, height: 600))
+            },
+            Scenario(id: "38a-replay", title: "離線重播", expect: "來源、取樣間隔與缺口。") {
+                mainWindow()?.setContentSize(NSSize(width: 1260, height: 780))
+                let t = Date().addingTimeInterval(-3600)
+                let ip = IPv4.parse("192.0.2.21")!
+                var history = QualityHistory()
+                var trend = ModbusTrend(addresses: [100,101], source: .init(siteID: model.site.id, hostKey: "M", ip: IPv4.string(ip),
+                                      port: 502, unit: 1, table: .holdingRegisters, interval: 5))
+                for i in 0..<720 {
+                    let date = t.addingTimeInterval(Double(i)*5)
+                    if i == 110 || i == 432 { history.route(i == 110 ? "en0" : "en5", at: date) }
+                    if i == 400 { history.interrupt("QA", at: date, gap: .sleep) }
+                    if (400..<490).contains(i) { continue }
+                    history.record(ip, sample: .init(t: date, rtt: 4), state: .ok, interval: 5)
+                    if (180..<226).contains(i) {
+                        trend.record(date, regs: nil, rows: nil, error: .timeout)
+                    } else {
+                        trend.record(date, regs: [225,312], rows: ModbusFormat.uint16.rows([225,312], start: 100, wordSwap: false))
+                    }
+                }
+                let labels = [100: ModbusLabel(name: "Temperature", scale: 0.1, unit: "°C"), 101: ModbusLabel(name: "Pressure", unit: "kPa")]
+                let sample = ReportEvidence(siteID: model.site.id, kind: .traffic, source: "192.0.2.21 · IF-MIB · 5 min",
+                                            time: t.addingTimeInterval(1800), readings: [.init("ifIndex 2", value: 0, time: t.addingTimeInterval(1800))])
+                replayFixture = ReplayInput(site: model.site, devices: [SnapshotHost(ScanHost(ipValue: ip))], snapshots: [],
+                                            history: history, evidence: [sample], project: nil, trends: [(trend,labels)])
+                selection.wrappedValue = .replay
+                try? await Task.sleep(for: .milliseconds(300))
+                NotificationCenter.default.post(name: previewReplay, object: nil)
+            },
+            Scenario(id: "38b-manifest", title: "封存清單", expect: "預設客戶遮蔽。") {
+                NotificationCenter.default.post(name: previewManifest, object: nil)
+            },
+            Scenario(id: "38c-replay-narrow", title: "唯讀重播", expect: "窄視窗") {
+                NotificationCenter.default.post(name: previewManifest, object: nil)
+                try? await Task.sleep(for: .milliseconds(300))
                 mainWindow()?.setContentSize(NSSize(width: 1000, height: 600))
             },
             Scenario(id: "26a-sites", title: "案場工作區：多個符合",
