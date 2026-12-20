@@ -42,6 +42,17 @@ public final class DeviceGate: @unchecked Sendable {
     }
 
     public var online: Bool { lock.withLock { mode != .offline } }
+    /// A pending read must not resume under the next site's policy.
+    var readPermit: UUID? { lock.withLock { mode == .offline ? nil : generation } }
+
+    func ifCurrent(_ permit: UUID, perform: () -> Void) -> Bool {
+        lock.withLock {
+            guard mode != .offline, generation == permit else { return false }
+            perform()
+            return true
+        }
+    }
+
     private var writable: Bool { mode == .normal || (mode == .readOnly && deadline.map { now() < $0 } == true) }
     public var ticket: UUID? { lock.withLock { writable ? generation : nil } }
 

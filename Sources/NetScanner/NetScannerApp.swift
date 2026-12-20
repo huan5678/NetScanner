@@ -95,6 +95,7 @@ enum SidebarItem: Hashable {
     case groups
     case assets
     case overview
+    case clockHealth
     case simulator
     case labels
     case ipam
@@ -113,6 +114,7 @@ enum SidebarItem: Hashable {
     let inspections: InspectionBook
     let labels: SiteRecord<LabelRegister>
     let simulations: SiteRecord<[DecodeCase]>
+    let clockHealth: ClockWatch
     var overviewID: UUID?
     let assets: AssetBook
     let addressHistory: AddressHistory
@@ -146,6 +148,7 @@ enum SidebarItem: Hashable {
         let base = URL.applicationSupportDirectory.appendingPathComponent(Bundle.main.bundleIdentifier ?? "NetScanner")
         #endif
         storageBase = base
+        clockHealth = ClockWatch(base: base, siteID: site.id)
         simulations = SiteRecord(base: base, siteID: site.id, name: "simulation", initial: [])
         labels = SiteRecord(base: base, siteID: site.id, name: "assetLabels", initial: LabelRegister())
         metrics = MetricLibrary(siteID: site.id, base: base)
@@ -181,6 +184,7 @@ enum SidebarItem: Hashable {
             session.modbus.writeArmed = false
         }
         addressHistory.stop()
+        clockHealth.stop()
         inspections.cancel()
         if !policy.online {
             diagnostics.cancel()
@@ -194,6 +198,7 @@ enum SidebarItem: Hashable {
     func retire() {
         retired = true
         addressHistory.stop()
+        clockHealth.stop()
         inspections.cancel()
         diagnostics.cancel()
         scanTask?.cancel()
@@ -620,6 +625,7 @@ struct ContentView: View {
         case .groups: GroupView(model: model, quality: quality, search: search)
         case .labels: AssetLabelView(model: model, search: $search, selection: $selection)
         case .simulator: SimulationView(model: model, search: search)
+        case .clockHealth: ClockHealthView(model: model, search: search)
         case .overview: DeviceOverviewView(model: model, quality: quality, search: search, selection: $selection)
         case .assets: AssetView(model: model, search: search) { id in
             model.overviewID = id

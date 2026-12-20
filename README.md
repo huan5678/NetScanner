@@ -35,6 +35,12 @@ Only use NetScanner on networks you own or have permission to maintain. To chang
 
 ## Field workflows
 
+### Check the time before comparing events
+
+In **Clock offset**, enter one authorized NTP name or IP and a limit in milliseconds. Measure once or enable **64 s** to repeat until stopped. Measurements use UDP 123 and leave the system clock unchanged. A positive offset means the source is ahead of the Mac. A borderline reading needs another measurement. The estimated uncertainty includes path delay, server precision and reported root dispersion.
+
+Select a sample to review its original limit and sync status. CSV includes the visible history and source names. Site history retains the latest 5,000 readings. Use trusted time sources on your network. This is a diagnostic comparison without NTP authentication.
+
 ### Test a register layout offline
 
 Open **Industrial tools → Decode simulator**. Select HEX, DEC or BIN and enter one sample per line. For example, `41C8 0000,25` is a Float32 test in ABCD order. Separate words with spaces. The optional value after the comma is the expected scaled reading. Use `-,` for a gap. CSV files start with `registers,expected`. Compare up to 1,000 samples with an absolute tolerance. Save a case or export a simulation CSV.
