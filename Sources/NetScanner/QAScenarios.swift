@@ -13,6 +13,7 @@ import SwiftUI
     static let certificateSelection = Notification.Name("CertificateSelection")
     static let showDNS = Notification.Name("ShowDNS")
     static let alertCommand = Notification.Name("AlertCommand")
+    static let wifiMode = Notification.Name("WiFiMode")
     static let clockSelection = Notification.Name("ClockSelection")
     static let showLabels = Notification.Name("ShowLabels")
     static let dualHistory = Notification.Name("QADualHistory")
@@ -1742,6 +1743,21 @@ import SwiftUI
             },
             Scenario(id:"51d-rules",title:"告警規則",expect:"遲滯與分級") {
                 NotificationCenter.default.post(name:alertCommand,object:"open")
+            },
+            Scenario(id:"52a-wifi",title:"Wi-Fi 品質",expect:"同網路切換與斷線") {
+                mainWindow()?.setContentSize(NSSize(width:1290,height:815))
+                model.wifi.demo(0)
+                selection.wrappedValue = .wifi
+            },
+            Scenario(id:"52b-unavailable",title:"Wi-Fi 品質",expect:"定位權限不足") {
+                NotificationCenter.default.post(name:wifiMode,object:1)
+            },
+            Scenario(id:"52c-narrow",title:"Wi-Fi 品質",expect:"窄視窗") {
+                mainWindow()?.setContentSize(NSSize(width:1000,height:600))
+                NotificationCenter.default.post(name:wifiMode,object:0)
+            },
+            Scenario(id:"52d-no-adapter",title:"Wi-Fi 品質",expect:"無網卡") {
+                NotificationCenter.default.post(name:wifiMode,object:2)
             },
             Scenario(id: "26a-sites", title: "案場工作區：多個符合",
                      expect: "工具列顯示台中一廠，兩組設定檔符合相同網段，未自動切換。") {

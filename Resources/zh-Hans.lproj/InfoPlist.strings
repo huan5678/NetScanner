@@ -1,0 +1,2 @@
+"NSLocationWhenInUseUsageDescription" = "在现场记录中显示当前连接的 Wi-Fi 名称与接入点标识。NetScanner 不记录坐标。";
+"NSLocationUsageDescription" = "在现场记录中显示当前连接的 Wi-Fi 名称与接入点标识。NetScanner 不记录坐标。";

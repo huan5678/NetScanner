@@ -1,7 +1,7 @@
 import Foundation
 
 public enum AlertSource: String, Codable, CaseIterable, Sendable {
-    case ping = "Ping", snmp = "SNMP", modbus = "Modbus", ntp = "NTP", tls = "TLS", http = "HTTP", dns = "DNS"
+    case ping = "Ping", snmp = "SNMP", modbus = "Modbus", ntp = "NTP", tls = "TLS", http = "HTTP", dns = "DNS", wifi = "Wi-Fi"
 }
 
 public enum AlertSeverity: Int, Codable, CaseIterable, Sendable {
