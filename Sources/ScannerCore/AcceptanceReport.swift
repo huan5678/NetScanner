@@ -316,6 +316,12 @@ public struct AcceptanceReport: Sendable {
     public let timelines: [Timeline]
     public let inspectionSummary: String?
     public let inspectionCount: Int
+    public struct Attachment: Sendable {
+        public let title: String
+        public let jpeg: Data
+    }
+    public let attachments: [Attachment]
+    public let revisionCaption: String
     public func count(_ status: ReportVerdict) -> Int { checks.filter { $0.verdict == status }.count }
     public var overall: ReportVerdict {
         if count(.fail) > 0 { return .fail }
@@ -463,6 +469,12 @@ public struct AcceptanceReport: Sendable {
                   readings.map { [source.displayLabel($0), stamp($0.time), measured($0), $0.status?.title ?? "—"] })
         }
         inspectionCount = input.inspection?.tasks.count ?? 0
+        var pictures: [Attachment] = []
+        if let work = input.inspection, let latest = work.revisions.last, work.retest == nil {
+            revisionCaption = latest.title + " · " + String(localized: "判定時間") + " " + stamp(latest.time) + " · " + clean(latest.reason)
+        } else {
+            revisionCaption = input.inspection?.retest == nil ? "" : String(localized: "複驗進行中")
+        }
         if let work = input.inspection {
             inspectionSummary = ([String(localized: "必測項") + " \(work.tasks.count)"] + InspectionStatus.allCases.map {
                 $0.title + " \(work.count($0))"
@@ -472,12 +484,16 @@ public struct AcceptanceReport: Sendable {
             for (i, device) in work.devices.enumerated() {
                 let name = d.masks.contains(.name) ? "#\(i+1)" : clean(device.name)
                 let target = name + " · " + clean(device.ip)
+                for photo in work.photos where photo.include && photo.deviceID == device.id {
+                    pictures.append(Attachment(title: name + " · " + photo.role.title, jpeg: photo.jpeg))
+                }
                 for item in device.tasks {
-                    let sample = item.samples.last
+                    let sample = item.status == .pending ? nil : item.samples.last
                     let source = target + (sample.map { "\n" + stamp($0.time) } ?? "")
                     let verdict: ReportVerdict = item.status == .pass ? .pass : item.status == .fail ? .fail : .missing
+                    let measured = sample?.value.map { WindowResult.format($0) + " ms" } ?? item.status.title
                     results.append(Check(title: item.kind.title, source: source,
-                                         measured: clean(sample?.text ?? item.status.title),
+                                         measured: clean(measured),
                                          condition: item.rule.text(item.kind), verdict: verdict))
                     for reading in item.samples {
                         history.append([target, item.kind.title, stamp(reading.time), clean(reading.text) + " · " + reading.id.uuidString])
@@ -487,6 +503,7 @@ public struct AcceptanceReport: Sendable {
             table(.inventory, caption, [String(localized: "設備"), String(localized: "驗收項目"),
                                         String(localized: "採樣時間"), String(localized: "量測證據")], history, sanitized: true)
         } else { inspectionSummary = nil }
+        attachments = pictures
         for item in d.manual {
             let incomplete = [item.title,item.condition,item.result].contains { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
             results.append(Check(title: clean(item.title), source: stamp(item.time), measured: clean(item.result),

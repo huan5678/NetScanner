@@ -57,6 +57,7 @@ struct InspectionView: View {
     @State private var filter: InspectionStatus?
     @State private var incomplete = false
     @State private var report = false
+    @State private var versions = false
     @State private var name = ""
     @State private var client = ""
     @State private var ip = ""
@@ -70,7 +71,9 @@ struct InspectionView: View {
 
     var body: some View {
         Group {
-            if report, let project = book.current {
+            if versions {
+                RevisionView(book: book, presented: $versions)
+            } else if report, let project = book.current {
                 VStack(alignment: .leading, spacing: 0) {
                     Button("返回巡檢專案", systemImage: "chevron.left") { report = false }
                         .padding(.leading, 20).padding(.top, 10)
@@ -89,6 +92,13 @@ struct InspectionView: View {
                     if !book.message.isEmpty { Text(book.message).foregroundStyle(Theme.accent) }
                     if let project = book.current {
                         projectBar(project)
+                        HStack {
+                            Button("驗收版本") { versions = true }.disabled(book.running || project.tasks.isEmpty)
+                            if let last = project.revisions.last { Text(last.title).foregroundStyle(.secondary) }
+                            if let plan = project.retest {
+                                Text(RevisionType.retest.title + " · " + plan.reason).lineLimit(1).foregroundStyle(Theme.accent)
+                            }
+                        }
                         summary(project)
                         matrix(project)
                     } else {
@@ -102,6 +112,7 @@ struct InspectionView: View {
         .onChange(of: focus) { note = "" }
         .onDisappear { book.cancel() }
         #if QA
+        .onReceive(NotificationCenter.default.publisher(for: QARunner.reviewVersions)) { _ in versions = true }
         .onReceive(NotificationCenter.default.publisher(for: QARunner.inspectionMissing)) { _ in
             incomplete = true
             focus = book.current?.tasks.first { $0.status == .pending }?.id
@@ -141,7 +152,7 @@ struct InspectionView: View {
                         Button(model.displayName(host)) { ip = host.ip; name = model.displayName(host); sheet = .device }
                             .disabled(project.devices.contains { $0.ip == host.ip })
                     }
-                }.fixedSize()
+                }.fixedSize().disabled(!project.revisions.isEmpty)
                 Button("預覽並續做…") { preview(project.pending) }
                     .buttonStyle(AccentButtonStyle()).disabled(!model.policy.online || project.pending.isEmpty)
             }
@@ -232,12 +243,14 @@ struct InspectionView: View {
                 checks = Set(device.tasks.map(\.kind))
                 rule = device.tasks.first(where: { $0.samples.isEmpty })?.rule ?? InspectionRule()
                 sheet = .edit
-            }.disabled(book.running)
+            }.disabled(book.running || !project.revisions.isEmpty)
             Divider()
             Text(task.kind.title).font(.headline)
             Text(task.rule.text(task.kind))
             Label(task.status.title, systemImage: task.status.symbol).foregroundStyle(task.status.color)
-            if task.kind.automatic {
+            if !project.allows(task.id) {
+                Text("已凍結").font(.caption).foregroundStyle(.secondary)
+            } else if task.kind.automatic {
                 Button("重新量測…") { preview(project.jobs.filter { $0.task == task.id }) }
                     .disabled(book.running || !model.policy.online)
             } else {

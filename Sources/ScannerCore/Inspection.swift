@@ -66,7 +66,16 @@ public struct InspectionTask: Identifiable, Codable, Sendable, Equatable {
     public var kind: InspectionKind
     public var rule: InspectionRule
     public var samples: [InspectionSample] = []
-    public var status: InspectionStatus { samples.last?.status ?? .pending }
+    var awaiting: Bool?
+    public var status: InspectionStatus {
+        guard awaiting != true, let original = samples.last else { return .pending }
+        if kind == .latency && rule.limit != original.rule.limit {
+            guard let value = original.value else { return .missing }
+            return value <= Double(rule.limit) ? .pass : .fail
+        }
+        if kind == .service && rule.port != original.rule.port { return .missing }
+        return original.status
+    }
     public init(_ kind: InspectionKind, rule: InspectionRule) {
         self.kind = kind
         self.rule = rule
@@ -100,6 +109,9 @@ public struct InspectionProject: Identifiable, Codable, Sendable, Equatable {
     public var draft: ReportDraft
     public var conditionVersion = 1
     public var interrupted = false
+    var frozen: [InspectionRevision]?
+    var attachments: [InspectionPhoto]?
+    public internal(set) var retest: RetestPlan?
 
     public init(siteID: String, name: String, client: String) {
         id = UUID()
@@ -119,7 +131,7 @@ public struct InspectionProject: Identifiable, Codable, Sendable, Equatable {
     }
     public var jobs: [InspectionJob] {
         devices.flatMap { device in
-            device.tasks.filter { $0.kind.automatic }.map {
+            device.tasks.filter { $0.kind.automatic && allows($0.id) }.map {
                 InspectionJob(project: id, task: $0.id, ip: device.ip, kind: $0.kind, rule: $0.rule)
             }
         }
@@ -136,12 +148,18 @@ public struct InspectionProject: Identifiable, Codable, Sendable, Equatable {
     }
 
     public mutating func record(_ sample: InspectionSample, for id: UUID) throws {
-        guard let i = devices.firstIndex(where: { $0.tasks.contains { $0.id == id } }),
+        guard allows(id), let i = devices.firstIndex(where: { $0.tasks.contains { $0.id == id } }),
               let j = devices[i].tasks.firstIndex(where: { $0.id == id }),
               devices[i].tasks[j].rule == sample.rule, sample.status != .pending else {
             throw CocoaError(.fileReadCorruptFile)
         }
+        if let plan = retest {
+            guard sample.time >= plan.start, !tasks.flatMap(\.samples).contains(where: { $0.id == sample.id }) else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+        }
         devices[i].tasks[j].samples.append(sample)
+        devices[i].tasks[j].awaiting = nil
     }
 }
 
@@ -252,7 +270,8 @@ public struct InspectionImport: Identifiable, Sendable {
         do {
             try update(&next.projects[i])
             let p = next.projects[i]
-            guard p.siteID == site.id, p.id == state.selected, p.devices.allSatisfy(\.valid),
+            guard p.revisions.starts(with: state.projects[i].revisions),
+                  p.siteID == site.id, p.id == state.selected, p.devices.allSatisfy(\.valid),
                   Set(p.devices.map(\.ip)).count == p.devices.count else { throw CocoaError(.fileReadCorruptFile) }
             return commit(next)
         } catch { message = error.localizedDescription; return false }

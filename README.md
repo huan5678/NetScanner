@@ -136,6 +136,12 @@ Open **Inspections**, create a project and add devices or import the [example CS
 
 Click a count to filter the matrix. **Open items** includes failures, missing evidence and checks not yet run. Cancel and resume without repeating completed work. A duplicate starts without results or permissions. Open the acceptance report from the project to keep its draft, evidence IDs and criteria together.
 
+### Compare revisions and review site photos
+
+Open **Revisions** in an inspection project. Freeze R1 to preserve checks, criteria, measurement IDs and selected photos. **Reassess** applies a new latency limit or service condition to existing evidence without contacting equipment. A field retest requires fresh measurements or manual results for every selected item. Select a cell to compare measurement and decision times.
+
+**Site photos** accepts JPEG, PNG and HEIC and stores a newly encoded JPEG up to 1600 pixels on its longest side. Source names and location metadata are discarded. Photos are excluded by default. Review visible labels, text and faces before including a photo. A revision PDF uses the frozen work package and only photos selected for that revision.
+
 ### Prepare a client acceptance report
 
 Select the site in the toolbar. Save scan snapshots and use **Save for report** on Network Diagnostics, Modbus or Traffic after a check. These copies are stored locally per site. Connection Quality uses the monitoring history available when you open the report. Preview and export use local data without querying devices.

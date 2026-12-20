@@ -283,6 +283,18 @@ struct AcceptanceView: View {
                 }
             }.frame(height: 90)
             if !error.isEmpty { Text(error).foregroundStyle(Theme.accent) }
+            if let work = input.inspection, work.photos.contains(where: \.include) {
+                Text("請人工核對照片內的文字與人像。").foregroundStyle(Theme.accent)
+                ScrollView(.horizontal) {
+                    HStack {
+                        ForEach(work.photos.filter(\.include)) { photo in
+                            if let image = NSImage(data: photo.jpeg) {
+                                Image(nsImage: image).resizable().scaledToFit().frame(height: 84)
+                            }
+                        }
+                    }
+                }
+            }
             Text("報告不讀取帳密、SNMP community 或鑰匙圈。").foregroundStyle(.secondary)
             HStack {
                 Button("返回預覽") { reviewing = false }
