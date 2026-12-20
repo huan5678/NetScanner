@@ -150,6 +150,7 @@ public struct ServiceSample: Codable, Identifiable, Sendable {
 }
 
 @MainActor @Observable public final class ServiceWatch {
+    public var didMeasure: ((ServiceSample) -> Void)?
     public let log: SiteRecord<[ServiceSample]>
     public private(set) var active: ServiceCheck?
     public private(set) var repeating = false
@@ -173,7 +174,9 @@ public struct ServiceSample: Codable, Identifiable, Sendable {
                 guard self?.log.change({ rows in
                     rows.append(result)
                     if rows.count > 5000 { rows.removeFirst(rows.count-5000) }
-                }) == true, repeating else { return }
+                }) == true else { return }
+                self?.didMeasure?(result)
+                guard repeating else { return }
                 do { try await Task.sleep(for:.seconds(60)) } catch { return }
             } while self?.generation == token
         }

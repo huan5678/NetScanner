@@ -90,3 +90,19 @@ private func wire(_ parent: Asset, _ child: Asset, _ port: String, _ status: Wir
     #expect(throws: Error.self) { try wrong.apply(edges, assets: []) }
     #expect(wrong.wires.isEmpty)
 }
+
+@Test func downstreamAlertsOnlyMuteOneReliableFailedParent() throws {
+    let a = try assetList(4)
+    let good = wire(a[0],a[2],"Gi1")
+    func muted(_ list: [Wire], _ down: Set<UUID>) -> Bool {
+        TopologyGraph(assets:a,wires:list,now:now).suppresses(a[2].id,failed:down)
+    }
+    let down: Set<UUID> = [a[0].id]
+    #expect(muted([good],down))
+    #expect(!muted([good],[]))
+    #expect(!muted([good,wire(a[1],a[2],"Gi2")],down))
+    #expect(!muted([good,wire(a[2],a[0],"Gi2")],down))
+    #expect(!muted([good,wire(a[0],a[3],"Gi1")],down))
+    #expect(!muted([wire(a[0],a[2],"Gi1",.inferred)],down))
+    #expect(!muted([wire(a[0],a[2],"Gi1",age:32*86400)],down))
+}

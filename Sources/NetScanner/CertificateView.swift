@@ -3,6 +3,7 @@ import SwiftUI
 import UserNotifications
 
 @MainActor @Observable final class CertificateWatch {
+    var onObservation: ((CertificateEntry,Date) -> Void)?
     let catalog: SiteRecord<[CertificateEntry]>
     private(set) var running: String?
     private var worker: Task<Void,Never>?
@@ -68,11 +69,12 @@ import UserNotifications
         var changes = catalog.value
         var updates: [(CertificateEntry,CertificateEntry.ExpiryReminder)] = []
         for i in changes.indices {
+            onObservation?(changes[i],now)
             if let event = changes[i].update(at:now) { updates.append((changes[i],event)) }
         }
         guard !updates.isEmpty, catalog.change({ $0 = changes }) else { return }
         #if !QA
-        for (entry,event) in updates where entry.notices {
+        for (entry,event) in updates where entry.notices && Monitoring.shared.quality.alertCenter.permitsLegacyTLS(entry.service) {
             let message = UNMutableNotificationContent()
             message.title = String(localized:"TLS 憑證")
             message.body = entry.service.host + " · " + String(localized:"到期提醒") + " ≤ \(event.threshold) d"

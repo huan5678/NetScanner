@@ -137,6 +137,7 @@ enum ClockProtocol {
 }
 
 @MainActor @Observable public final class ClockWatch {
+    public var didMeasure: ((ClockReading) -> Void)?
     public let log: SiteRecord<[ClockReading]>
     public private(set) var active: String?
     public private(set) var repeating = false
@@ -160,7 +161,9 @@ enum ClockProtocol {
                 guard self?.log.change({ rows in
                     rows.append(result)
                     if rows.count > 5000 { rows.removeFirst(rows.count-5000) }
-                }) == true, repeatChecks, result.status != .denied else { return }
+                }) == true else { return }
+                self?.didMeasure?(result)
+                guard repeatChecks, result.status != .denied else { return }
                 do { try await Task.sleep(for:.seconds(64)) } catch { return }
             } while self != nil && self?.generation == token
         }

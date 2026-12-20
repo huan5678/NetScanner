@@ -21,7 +21,8 @@ struct ToolSection: Identifiable {
         ToolSection(id: "home", title: String(localized: "總覽"), tools: [
             .init(.all, String(localized: "所有主機"), "network"),
             .init(.favorites, String(localized: "我的最愛"), "star"),
-            .init(.snapshots, String(localized: "掃描快照"), "rectangle.on.rectangle")
+            .init(.snapshots, String(localized: "掃描快照"), "rectangle.on.rectangle"),
+            .init(.alertCenter, String(localized: "告警中心"), "bell.badge")
         ]),
         ToolSection(id: "inventory", title: String(localized: "設備與資產"), tools: [
             .init(.overview, String(localized: "設備總覽"), "rectangle.split.2x1"),

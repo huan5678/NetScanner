@@ -95,6 +95,7 @@ enum SidebarItem: Hashable {
     case groups
     case assets
     case overview
+    case alertCenter
     case services
     case certificates
     case clockHealth
@@ -168,6 +169,8 @@ enum SidebarItem: Hashable {
         portsText = UserDefaults.standard.string(forKey: site.key("scanPorts")) ?? ""
         favorites = Favorites.load(site)
         known = KnownDevices(keys: Set(UserDefaults.standard.stringArray(forKey: site.key("knownDevices")) ?? []))
+        let quality = Monitoring.shared.quality
+        quality.alertCenter.bind(self,quality:quality)
     }
 
     func replayInput() async throws -> ReplayInput {
@@ -553,6 +556,13 @@ struct ContentView: View {
                 }
             }
         }
+        .onChange(of: Monitoring.shared.alertsRequested, initial: true) {
+            if Monitoring.shared.alertsRequested {
+                search = ""
+                selection = .alertCenter
+                Monitoring.shared.alertsRequested = false
+            }
+        }
         .onChange(of: Monitoring.shared.requested, initial: true) {
             if Monitoring.shared.requested {
                 selection = .quality
@@ -638,6 +648,7 @@ struct ContentView: View {
         case .clockHealth: ClockHealthView(model: model, search: search)
         case .certificates: CertificateView(model: model, search: search)
         case .services: ServiceHealthView(model: model, search: search)
+        case .alertCenter: AlertCenterView(center: quality.alertCenter, search: search)
         case .overview: DeviceOverviewView(model: model, quality: quality, search: search, selection: $selection)
         case .assets: AssetView(model: model, search: search) { id in
             model.overviewID = id
