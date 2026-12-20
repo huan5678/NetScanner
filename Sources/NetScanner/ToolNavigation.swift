@@ -50,7 +50,8 @@ struct ToolSection: Identifiable {
             .init(.inspections, String(localized: "巡檢專案"), "checklist"),
             .init(.report, String(localized: "工程驗收"), "doc.text.magnifyingglass"),
             .init(.replay, String(localized: "離線重播"), "archivebox"),
-            .init(.routines, String(localized: "定期巡檢"), "calendar.badge.clock")
+            .init(.routines, String(localized: "定期巡檢"), "calendar.badge.clock"),
+            .init(.delivery, String(localized: "工程報告"), "doc.richtext")
         ]),
         ToolSection(id: "local", title: String(localized: "本機工具"), tools: [
             .init(.local, String(localized: "本機連線"), "laptopcomputer"),

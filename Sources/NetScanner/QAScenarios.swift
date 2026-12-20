@@ -18,6 +18,7 @@ import SwiftUI
     static let caseDemo = Notification.Name("CaseDemo")
     static let routineMode = Notification.Name("RoutineMode")
     static let rackMode = Notification.Name("RackMode")
+    static let deliveryMode = Notification.Name("DeliveryMode")
     static let clockSelection = Notification.Name("ClockSelection")
     static let showLabels = Notification.Name("ShowLabels")
     static let dualHistory = Notification.Name("QADualHistory")
@@ -114,6 +115,10 @@ import SwiftUI
             if sc.id == "54b-template" || sc.id == "54d-compare" {
                 NotificationCenter.default.post(name:routineMode,object:sc.id == "54b-template" ? "editor" : "compare")
                 try? await Task.sleep(for:.milliseconds(420))
+            }
+            if sc.id == "56b-masks" {
+                NotificationCenter.default.post(name:deliveryMode,object:-2)
+                try? await Task.sleep(for:.milliseconds(490))
             }
             if sc.id == "51d-rules" {
                 NotificationCenter.default.post(name:alertCommand,object:"close")
@@ -357,6 +362,81 @@ import SwiftUI
         }
         session.traffic.loadDemo(interfaces,readings:readings)
         precondition(first[0].port.panelPort(session.traffic.ports,layout:session.traffic.layout)?.index == 2)
+    }
+
+    static func deliveryDemo(_ model: AppModel) async -> DeliveryPlan {
+        let t = Date()
+        var project = InspectionProject(siteID:model.site.id,name:"QA-PRIVATE-PROJECT",client:"QA-PRIVATE-CLIENT")
+        let host = InspectionDevice(name:"QA-SECRET-NAME",ip:"192.0.2.201",checks:[.latency,.label],rule:.init())
+        project.devices = [host]
+        var plan = DeliveryPlan()
+        plan.projectID = project.id
+        plan.layout.name = "QA Delivery"
+        plan.layout.brand = "FIELD LAB"
+        plan.layout.header = "LAB 07"
+        plan.layout.footer = "QA  /  2026"
+        plan.date = t
+        var images: [InspectionPhoto] = []
+        for i in 0...1 {
+            let photo = NSImage(size:NSSize(width:720,height:410))
+            photo.lockFocus()
+            NSColor(calibratedWhite:0.92,alpha:1).setFill()
+            NSRect(x:0,y:0,width:720,height:410).fill()
+            NSColor(calibratedWhite:0.15,alpha:1).setFill()
+            NSRect(x:20,y:50,width:680,height:236).fill()
+            for col in 0..<8 {
+                NSColor.lightGray.setFill()
+                NSRect(x:44+col*81,y:115,width:58,height:86).fill()
+                (i == 0 ? NSColor.systemOrange : NSColor.systemGreen).setFill()
+                NSRect(x:48+col*81,y:98,width:18,height:9).fill()
+            }
+            ("192.0.2.201" as NSString).draw(at:NSPoint(x:42,y:310),withAttributes:[
+                .font:NSFont.monospacedSystemFont(ofSize:48,weight:.bold),.foregroundColor:NSColor.black])
+            photo.unlockFocus()
+            let png = NSBitmapImageRep(data:photo.tiffRepresentation!)!.representation(using:.png,properties:[:])!
+            var image = try! InspectionPhoto(data:png,deviceID:host.id,role:i == 0 ? .before : .after)
+            image.include = true
+            images.append(image)
+        }
+        try! project.attach(images[0])
+        for task in host.tasks {
+            try! project.record(.init(status:task.kind == .latency ? .fail : .pass,rule:task.rule,
+                                      value:task.kind == .latency ? 84 : nil,note:"QA-SECRET-NOTE",
+                                      time:t.addingTimeInterval(-7200)),for:task.id)
+        }
+        try! project.finalize(at:t.addingTimeInterval(-7100))
+        let id = host.tasks[0].id
+        try! project.beginRetest([id],reason:"QA-PRIVATE-REASON",at:t.addingTimeInterval(-500))
+        try! project.attach(images[1])
+        try! project.record(.init(status:.pass,rule:host.tasks[0].rule,value:14,time:t.addingTimeInterval(-120)),for:id)
+        try! project.finalize(at:t)
+        model.inspections.add(project)
+        if model.racks.value.cabinets.isEmpty { rackDemo(model) }
+        plan.cabinetID = model.racks.value.cabinets[0].id
+        var incident = IncidentCase(anchor:t,minutes:5,points:[
+            IncidentPoint(.ping,.fault,"QA-SECRET-NAME",at:t),
+            IncidentPoint(.topology,.upstream,"QA-SECRET-NAME",at:t,parent:"QA-SECRET-UPSTREAM")
+        ])
+        incident.title = "QA-PRIVATE-CASE"
+        incident.note = "QA-PRIVATE-OPERATOR"
+        incident.finding = .related
+        model.cases.change { $0.append(incident) }
+        plan.incidentID = incident.id
+        let originals = DeliveryPhoto.collect(project:project,ledger:model.racks.value,cabinet:plan.cabinetID)
+        precondition(originals.count == 2)
+        for image in originals {
+            let boxes = try! await Task.detached { try PhotoRedaction.suggestions(image.bytes) }.value
+            precondition(boxes.contains { $0.rect.contains(CGPoint(x:0.23,y:0.17)) })
+            let manual = PhotoMask(CGRect(x:0.04,y:0.06,width:0.53,height:0.22))!
+            plan.photos.insert(image.id)
+            plan.reviews[image.id] = try! ReviewedPhoto(image,masks:[manual])
+        }
+        var executive = plan
+        executive.layout.preset(.executive)
+        let executiveDoc = try! DeliveryDocument(plan:executive,project:project,rack:model.racks.value,incident:incident)
+        let executivePDF = try! ReportPDF.delivery(executiveDoc)
+        precondition(PDFDocument(data:executivePDF)?.pageCount == 5)
+        return plan
     }
 
     static func rackDemo(_ model: AppModel) {
@@ -1897,6 +1977,30 @@ import SwiftUI
             Scenario(id:"55d-changes",title:"異動比對",expect:"線材前後") {
                 mainWindow()?.setContentSize(NSSize(width:1250,height:800))
                 NotificationCenter.default.post(name:rackMode,object:2)
+            },
+            Scenario(id:"56a-delivery",title:"工程報告",expect:"目錄與章節") {
+                mainWindow()?.setContentSize(NSSize(width:1280,height:850))
+                let plan = await deliveryDemo(model)
+                selection.wrappedValue = .delivery
+                try? await Task.sleep(for:.milliseconds(350))
+                NotificationCenter.default.post(name:deliveryMode,object:plan)
+            },
+            Scenario(id:"56b-masks",title:"影像遮蔽",expect:"原圖與像素比對") {
+                NotificationCenter.default.post(name:deliveryMode,object:-1)
+            },
+            Scenario(id:"56c-narrow",title:"工程報告",expect:"窄視窗") {
+                mainWindow()?.setContentSize(NSSize(width:1000,height:600))
+                NotificationCenter.default.post(name:deliveryMode,object:4)
+            },
+            Scenario(id:"56d-rack",title:"機櫃與配線",expect:"機櫃圖") {
+                mainWindow()?.setContentSize(NSSize(width:1280,height:850))
+                NotificationCenter.default.post(name:deliveryMode,object:6)
+            },
+            Scenario(id:"56e-photos",title:"現場照片",expect:"成對影像已遮蔽") {
+                NotificationCenter.default.post(name:deliveryMode,object:5)
+            },
+            Scenario(id:"56f-cover",title:"品牌",expect:"封面與頁碼") {
+                NotificationCenter.default.post(name:deliveryMode,object:0)
             },
             Scenario(id: "26a-sites", title: "案場工作區：多個符合",
                      expect: "工具列顯示台中一廠，兩組設定檔符合相同網段，未自動切換。") {

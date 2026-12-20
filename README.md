@@ -35,6 +35,12 @@ Only use NetScanner on networks you own or have permission to maintain. To chang
 
 ## Field workflows
 
+### Build an engineering report
+
+In **Engineering report**, choose an inspection project, rack or incident. Start with **Executive summary** or **Technical details**, then select and reorder chapters. Use **Branding** to save the layout, logo, cover title, header and footer as a site template. The report uses reference numbers for devices and cables. Revision comparisons use the recorded R1, R2 and later results.
+
+**Review every included image.** Under **Photos**, compare the original with the output, request local OCR suggestions, then draw or remove masks. OCR can miss text, faces and barcodes. Confirm the image after checking the rendered pixels. The app flattens each mask into a new image before embedding it. Check custom text and logos separately. After reviewing the PDF, tick the confirmation and save. Editing the report invalidates the previous preview.
+
 ### Trace a physical cable
 
 Choose **Racks and cables** and add a rack. Mount existing assets or enter equipment and patch panels by U position. Set the port face and choose same-number or reversed panel mapping. Click a port to add a connection or inspect a path in either direction. F and R refer to front and rear. Open ends stay visible.
