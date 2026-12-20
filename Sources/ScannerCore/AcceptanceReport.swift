@@ -214,6 +214,7 @@ public struct ReportDraft: Codable, Equatable, Sendable {
     public var lower = 210.0
     public var upper = 240.0
     public var manual: [ManualCheck] = []
+    public var includeAddressDiagnostics: Bool?
     public init() {}
 }
 
@@ -223,7 +224,9 @@ public struct ReportInput: Sendable {
     public let evidence: [ReportEvidence]
     public let history: QualityHistory
     public let inspection: InspectionProject?
-    public init(site: Site, snapshots: [ScanSnapshot], evidence: [ReportEvidence], history: QualityHistory, inspection: InspectionProject? = nil) {
+    public let addresses: [AddressReading]
+    public init(site: Site, snapshots: [ScanSnapshot], evidence: [ReportEvidence], history: QualityHistory, inspection: InspectionProject? = nil, addresses: [AddressReading] = []) {
+        self.addresses = addresses.filter { $0.siteID == site.id }
         self.inspection = inspection?.siteID == site.id ? inspection : nil
         var displaySite = site
         if site.id == Site.legacyID && ReportLanguage.translations("預設案場").contains(site.name) {
@@ -255,8 +258,10 @@ public struct ReportInput: Sendable {
 public struct ReportFilter {
     private let literals: [String]
     private let patterns: [NSRegularExpression]
+    private let maskAddresses: Bool
     public let examples: [ReportMask: String]
     public init(input: ReportInput, draft: ReportDraft) {
+        maskAddresses = draft.masks.contains(.ip)
         let devices = input.snapshots.filter { $0.id == draft.after || $0.id == draft.before }
             .sorted { $0.time > $1.time }.flatMap(\.hosts)
         var values = Set<String>()
@@ -275,16 +280,16 @@ public struct ReportFilter {
             regex.append(try! NSRegularExpression(pattern: #"(?<![0-9])(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?![0-9])"#))
         }
         if draft.masks.contains(.mac) {
-            regex.append(try! NSRegularExpression(pattern: #"(?i)(?<![a-f0-9])(?:[a-f0-9]{2}[:-]?){5}[a-f0-9]{2}(?![a-f0-9])"#))
+            regex.append(try! NSRegularExpression(pattern: #"(?i)(?<![a-f0-9:])(?:(?:[a-f0-9]{2}:){5}[a-f0-9]{2}|(?:[a-f0-9]{2}-){5}[a-f0-9]{2}|[a-f0-9]{12})(?![a-f0-9:])"#))
         }
         patterns = regex
-        let fallbackIP = input.evidence.first(where: { draft.sources[$0.kind] == $0.id })?.source.components(separatedBy: " · ").first
+        let fallbackIP = input.addresses.first?.address.description ?? input.evidence.first(where: { draft.sources[$0.kind] == $0.id })?.source.components(separatedBy: " · ").first
         examples = [.ip: devices.first?.ip ?? draft.qualityIPs.min().map(IPv4.string) ?? fallbackIP ?? "—",
                     .mac: devices.compactMap(\.mac).first ?? "—",
                     .name: devices.first?.displayName ?? "—", .engineer: draft.engineer]
     }
     public func clean(_ raw: String) -> String {
-        var text = raw
+        var text = maskAddresses ? DeviceAddress.maskIPv6(raw) : raw
         for literal in literals {
             text = text.replacingOccurrences(of: literal, with: "•••", options: .caseInsensitive)
         }
@@ -467,6 +472,31 @@ public struct AcceptanceReport: Sendable {
             }
             table(section, caption, [String(localized: "名稱"),String(localized: "採樣時間"),String(localized: "結果"),String(localized: "狀態")],
                   readings.map { [source.displayLabel($0), stamp($0.time), measured($0), $0.status?.title ?? "—"] })
+        }
+        if d.includeAddressDiagnostics == true {
+            let masked = d.masks.contains(.ip)
+            let observations = input.addresses.sorted { $0.time < $1.time }
+            let assetIDs = Set(observations.map(\.asset)).sorted { $0.uuidString < $1.uuidString }
+            let numbers = Dictionary(uniqueKeysWithValues: assetIDs.enumerated().map { ($1,$0+1) })
+            let grouped = Dictionary(grouping: observations, by: \.asset)
+            var addressRows = [[String]]()
+            for id in assetIDs {
+                guard let list = grouped[id], let n = numbers[id] else { continue }
+                let targets = Dictionary(grouping: list, by: \.address)
+                for (index,addr) in targets.keys.sorted(by: { $0.description < $1.description }).enumerated() {
+                    guard let records = targets[addr], let latest = records.last else { continue }
+                    let ref = "#\(n).\(index+1)"
+                    let source = ref + " · " + latest.source(mask: masked)
+                    let stats = AddressStats(records)
+                    let pass: Bool? = latest.status == .reply ? true : latest.status == .timeout ? false : nil
+                    check(.diagnostics, source + " · " + stamp(latest.time), latest.result, String(localized: "有回應"), pass)
+                    addressRows.append([source, stamp(latest.time), stats.loss.map { WindowResult.format($0) + "%" } ?? "—",
+                                        stats.mean.map { WindowResult.format($0) + " ms" } ?? "—"])
+                }
+            }
+            if addressRows.isEmpty { check(.diagnostics, "IPv4 / IPv6", "—", String(localized: "有回應"), nil) }
+            table(.diagnostics, String(localized: "雙協定設備"),
+                  [String(localized: "來源"),String(localized: "採樣時間"),String(localized: "掉封包率"),String(localized: "平均延遲")], addressRows)
         }
         inspectionCount = input.inspection?.tasks.count ?? 0
         var pictures: [Attachment] = []

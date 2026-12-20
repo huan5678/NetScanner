@@ -95,6 +95,7 @@ public struct AssetLink: Codable, Equatable, Sendable, Identifiable {
     public var id: UUID { evidence.id }
     public fileprivate(set) var owner: UUID
     public fileprivate(set) var confirmed: Date?
+    public internal(set) var replacedBy: UUID?
     public var candidate: Bool { confirmed == nil }
 }
 
@@ -165,6 +166,7 @@ public struct AssetLedger: Codable, Equatable, Sendable {
     private struct Move: Codable, Equatable, Sendable {
         let originals: [AssetLink]
         let time: Date
+        var inserted: UUID?
     }
     private var changes: [Move] = []
     public var canUndo: Bool { !changes.isEmpty }
@@ -224,15 +226,33 @@ public struct AssetLedger: Codable, Equatable, Sendable {
         }
     }
 
-    public mutating func associate(_ evidence: AssetEvidence, with owner: UUID) throws {
+    @discardableResult public mutating func addManual(name: String, address: DeviceAddress, at time: Date = Date()) throws -> UUID {
+        guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, address.singleTarget else { throw CocoaError(.fileReadCorruptFile) }
+        let id = UUID()
+        let e = AssetEvidence(source: .manual, sourceID: UUID().uuidString, address:address,
+                              adapter:address.scope ?? "", observed:time,name:name)
+        links.append(AssetLink(evidence:e,owner:id,confirmed:time))
+        return id
+    }
+
+    public mutating func associate(_ evidence: AssetEvidence, with owner: UUID, replacing old: UUID? = nil) throws {
         guard evidence.source == .manual, links.contains(where: { $0.owner == owner }),
               !links.contains(where: { $0.evidence.key == evidence.key }) else { throw CocoaError(.fileReadUnknown) }
-        links.append(.init(evidence: evidence, owner: UUID(), confirmed: nil))
-        try move([evidence.id], to: owner, at: evidence.observed)
+        var previous = [AssetLink]()
+        if let old {
+            guard let i = links.firstIndex(where: { $0.id == old && $0.owner == owner && $0.replacedBy == nil }),
+                  links[i].evidence.address.family == .v6, evidence.address.family == .v6,
+                  links[i].evidence.address != evidence.address else { throw CocoaError(.fileReadUnknown) }
+            previous = [links[i]]
+            links[i].replacedBy = evidence.id
+        }
+        changes.append(.init(originals: previous, time: evidence.observed, inserted: evidence.id))
+        links.append(.init(evidence: evidence, owner: owner, confirmed: evidence.observed))
     }
 
     public mutating func undo() {
         guard let change = changes.popLast() else { return }
+        if let inserted = change.inserted { links.removeAll { $0.id == inserted } }
         let old = Dictionary(uniqueKeysWithValues: change.originals.map { ($0.id,$0) })
         for i in links.indices {
             if let original = old[links[i].id] { links[i] = original }

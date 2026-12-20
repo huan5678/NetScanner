@@ -42,6 +42,7 @@ struct AssetView: View {
     let model: AppModel
     let search: String
     @State private var snapshots: [ScanSnapshot] = []
+    @State private var ready = false
     @State private var selected: UUID?
     @State private var compare = false
     @State private var plan: [ExpectedAsset] = []
@@ -90,7 +91,9 @@ struct AssetView: View {
                 Text(verbatim: "\(records.filter(\.candidate).count)").font(Theme.mono(22,.bold)).foregroundStyle(Theme.accent)
             }
             if !error.isEmpty || !book.error.isEmpty { Text(error.isEmpty ? book.error : error).foregroundStyle(Theme.accent) }
-            if compare {
+            if !ready {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if compare {
                 differences(book.ledger.expected)
             } else if let item {
                 HStack(alignment: .top) {
@@ -114,6 +117,8 @@ struct AssetView: View {
         }
         .padding(20)
         .task {
+            // Mount the native list only after migration has finished changing its data source.
+            defer { ready = true }
             do { snapshots = try await model.refreshAssets() }
             catch { self.error = error.localizedDescription }
         }

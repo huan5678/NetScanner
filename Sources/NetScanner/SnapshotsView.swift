@@ -67,6 +67,7 @@ struct SnapshotsView: View {
     @State private var filter: SnapshotChange.Kind?
     @State private var selected: Int?
     @State private var history = false
+    @State private var dual = false
     @State private var error: String?
     @State private var loading = true
     @State private var comparing = false
@@ -82,7 +83,7 @@ struct SnapshotsView: View {
                 Button("儲存快照") { model.namingSnapshot = true }
                     .disabled(model.capture == nil || model.savedSnapshot != nil)
                 Button("匯出差異 CSV") { export(shown) }.buttonStyle(AccentButtonStyle())
-                    .disabled(shown.isEmpty || comparing)
+                    .disabled(shown.isEmpty || comparing || dual)
             }
             if let error { Text(error).foregroundStyle(Theme.accent).textSelection(.enabled) }
             if loading { ProgressView() }
@@ -100,7 +101,12 @@ struct SnapshotsView: View {
                     Text("掃描範圍或條件有差異，未配對的設備列為無法判定。")
                         .foregroundStyle(Theme.accent).help(a.scope + "\n" + b.scope)
                 }
-                if comparing { ProgressView() }
+                if a.addressLinks != nil || b.addressLinks != nil {
+                    Toggle("雙協定設備",isOn:$dual).toggleStyle(.button)
+                }
+                if dual && (a.addressLinks != nil || b.addressLinks != nil) {
+                    AddressComparisonView(before: a, after: b)
+                } else if comparing { ProgressView() }
                 else { comparison(a, b, shown) }
             } else if let b = right {
                 Text(verbatim: b.caption).font(.headline)
@@ -128,6 +134,7 @@ struct SnapshotsView: View {
             loading = false
         }
         .task(id: [before, after]) {
+            dual = false
             guard let a = left, let b = right else { return }
             comparing = true
             changes = []

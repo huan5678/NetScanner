@@ -42,7 +42,7 @@ struct AcceptanceView: View {
     @State private var refresh = UUID()
     private var valid: Bool {
         !draft.project.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
-        (inspection != nil || !draft.sections.subtracting([.issues]).isEmpty || !draft.manual.isEmpty) &&
+        (inspection != nil || draft.includeAddressDiagnostics == true || !draft.sections.subtracting([.issues]).isEmpty || !draft.manual.isEmpty) &&
         (!draft.sections.contains(.quality) || draft.validWindow) && draft.lower.isFinite && draft.upper.isFinite &&
         draft.lower <= draft.upper && draft.minDevices >= 0 && draft.maxErrors >= 0 && draft.maxMissing >= 0
     }
@@ -99,7 +99,7 @@ struct AcceptanceView: View {
             do {
                 let snapshots = try await model.archive.load()
                 let loaded = try ReportInput(site: model.site, snapshots: snapshots,
-                                             evidence: model.evidence.load(), history: quality.history, inspection: inspection)
+                                             evidence: model.evidence.load(), history: quality.history, inspection: inspection, addresses: model.addressHistory.readings)
                 draft = inspection?.draft ?? model.reportDraft ?? loaded.initial()
                 input = loaded
                 refresh = UUID()
@@ -192,6 +192,10 @@ struct AcceptanceView: View {
         }
         Text("請先在檢測頁保存結果。預覽與匯出不會連線。").font(.caption).foregroundStyle(.secondary)
         Divider()
+        if !input.addresses.isEmpty || draft.includeAddressDiagnostics == true {
+            Toggle("納入雙協定診斷紀錄", isOn: Binding(get: { draft.includeAddressDiagnostics == true },
+                                                set: { draft.includeAddressDiagnostics = $0 }))
+        }
         Text("納入章節").font(.headline)
         LazyVGrid(columns: [GridItem(.flexible()),GridItem(.flexible())], alignment: .leading) {
             ForEach(ReportSection.allCases, id: \.self) { section in

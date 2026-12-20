@@ -70,6 +70,14 @@ In **IP planning**, enter `192.0.2.0/24` or `192.0.2.0/255.255.255.0`. Ordinary 
 
 Allocated use counts the union of planned addresses and reservations. Observed use comes from the latest comparable full snapshot. Both use the host address count as denominator. Review stale observations manually. A possible conflict requires different MACs observed at the same time. An unseen address still needs verification. Review the [reservations CSV](docs/address-plan.csv) before replacing the local plan. This does not change DHCP settings.
 
+### Check a dual-stack device
+
+Open **Dual stack** to add one device or manually link IPv4 and IPv6 addresses to an existing asset. Link-local addresses require an interface, such as `fe80::21%en0`. When rotating a temporary address, choose to replace the old address while preserving its history. Snapshot comparisons use confirmed asset IDs rather than hostnames.
+
+After confirming authorization, check one numeric target once or every five seconds. Review replies, latency, the local egress interface and next hop. The local route does not describe the entire hop-by-hop path. A missing route counts as missing evidence. Leaving the view, switching sites or entering offline mode stops sampling. Each site retains up to 10,000 diagnostic readings.
+
+CSV and PDF exports mask addresses and interfaces by default. Opt in to dual-stack diagnostics in **Acceptance report** to show the latest result for each target and statistics across retained readings.
+
 ### Review device identity and planned addresses
 
 Open **Assets** to review IPs, MACs, interfaces, timestamps and evidence sources. A unique universally administered MAC can link address changes. Private MACs and ambiguous evidence stay unconfirmed. Link an interface, merge or split assets and undo manual associations. Source notes, favorites, measurements and Keychain keys stay in place.
